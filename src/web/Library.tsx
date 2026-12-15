@@ -1,5 +1,6 @@
-import { type DragEvent, useRef, useState } from 'react';
-import { type Finding, type ImportOutcome, type Skill, formatBytes, formatWhen, importArchive, useJson } from './api';
+import { type DragEvent, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { type Finding, type ImportOutcome, type Skill, STATUS_LABEL, formatBytes, formatWhen, importArchive, useJson } from './api';
 import { type Package, packagesFromDrop, packagesFromPicker } from './upload';
 
 type Result =
@@ -85,6 +86,23 @@ export function Library() {
   const [results, setResults] = useState<Result[]>([]);
   const archiveInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const [tag, setTag] = useState('');
+  // Keep the last loaded list on screen while it reloads after an import.
+  const [all, setAll] = useState<Skill[] | null>(null);
+  if (skills.state === 'ready' && skills.data.skills !== all) setAll(skills.data.skills);
+  const allTags = useMemo(() => [...new Set((all ?? []).flatMap((s) => s.tags))].sort(), [all]);
+  const shown = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return (all ?? []).filter((s) => {
+      if (status && s.status !== status) return false;
+      if (tag && !s.tags.includes(tag)) return false;
+      const hay = `${s.name} ${s.description} ${s.tags.join(' ')} ${s.owner ?? ''}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  }, [all, query, status, tag]);
 
   async function send(pkg: Package, acknowledge: boolean): Promise<Result> {
     try {
@@ -208,56 +226,106 @@ export function Library() {
           <p className="state error" role="alert">
             Could not load skills. {skills.message}
           </p>
-        ) : skills.state === 'loading' ? (
+        ) : !all ? (
           <p className="state">Loading…</p>
-        ) : skills.data.skills.length === 0 ? (
+        ) : all.length === 0 ? (
           <div className="empty">
             <h2>No skills yet</h2>
             <p>Import your first skill above and it will be listed here with its version and files.</p>
           </div>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">Skill</th>
-                <th scope="col">What it does</th>
-                <th scope="col">Version</th>
-                <th scope="col">Files</th>
-                <th scope="col">Updated</th>
-                <th scope="col">Export</th>
-              </tr>
-            </thead>
-            <tbody>
-              {skills.data.skills.map((s) => (
-                <tr key={s.id}>
-                  <td className="mono nowrap">{s.name}</td>
-                  <td>
-                    {s.description}
-                    {s.warnings > 0 ? (
-                      <span className="warn-line">
-                        {plural(s.warnings, 'possible secret')} accepted at import.
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className="nowrap">{s.version ?? ''}</td>
-                  <td className="nowrap">
-                    {s.file_count ?? 0}, {formatBytes(Number(s.total_bytes ?? 0))}
-                  </td>
-                  <td className="muted nowrap">{formatWhen(s.updated_at)}</td>
-                  <td>
-                    <span className="export-links">
-                      <a href={`/api/skills/${s.id}/export`} download aria-label={`Export ${s.name} as .zip`}>
-                        .zip
-                      </a>
-                      <a href={`/api/skills/${s.id}/export?format=skill`} download aria-label={`Export ${s.name} as .skill`}>
-                        .skill
-                      </a>
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <>
+            <div className="toolbar" role="search">
+              <label htmlFor="q">Search</label>
+              <input id="q" type="search" value={query} onChange={(e) => setQuery(e.currentTarget.value)} placeholder="Name, description or tag" />
+              <label htmlFor="status-f">Status</label>
+              <select id="status-f" value={status} onChange={(e) => setStatus(e.currentTarget.value)}>
+                <option value="">All</option>
+                <option value="active">Active</option>
+                <option value="draft">Draft</option>
+                <option value="deprecated">Deprecated</option>
+              </select>
+              <label htmlFor="tag-f">Tag</label>
+              <select id="tag-f" value={tag} onChange={(e) => setTag(e.currentTarget.value)}>
+                <option value="">All</option>
+                {allTags.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+              <span className="muted count" aria-live="polite">
+                {shown.length === all.length ? plural(all.length, 'skill') : `${shown.length} of ${plural(all.length, 'skill')}`}
+              </span>
+            </div>
+            {shown.length === 0 ? (
+              <div className="empty">
+                <h2>No skills match</h2>
+                <p>Nothing fits that search and those filters. Clear them to see every skill.</p>
+                <p className="actions">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => {
+                      setQuery('');
+                      setStatus('');
+                      setTag('');
+                    }}
+                  >
+                    Clear search and filters
+                  </button>
+                </p>
+              </div>
+            ) : (
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Skill</th>
+                    <th scope="col">What it does</th>
+                    <th scope="col">Owner</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Version</th>
+                    <th scope="col">Updated</th>
+                    <th scope="col">Export</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((s) => (
+                    <tr key={s.id}>
+                      <td className="mono nowrap">
+                        <Link to={`/skills/${s.id}`}>{s.name}</Link>
+                      </td>
+                      <td>
+                        {s.description}
+                        {s.tags.length > 0 ? (
+                          <ul className="tags" aria-label="Tags">
+                            {s.tags.map((t) => (
+                              <li key={t}>{t}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        {s.warnings > 0 ? <span className="warn-line">{plural(s.warnings, 'possible secret')} accepted at import.</span> : null}
+                      </td>
+                      <td className="nowrap">{s.owner ?? <span className="muted">No owner</span>}</td>
+                      <td className={`nowrap status ${s.status}`}>{STATUS_LABEL[s.status] ?? s.status}</td>
+                      <td className="nowrap">{s.version ?? ''}</td>
+                      <td className="muted nowrap">{formatWhen(s.updated_at)}</td>
+                      <td>
+                        <span className="export-links">
+                          <a href={`/api/skills/${s.id}/export`} download aria-label={`Export ${s.name} as .zip`}>
+                            .zip
+                          </a>
+                          <a href={`/api/skills/${s.id}/export?format=skill`} download aria-label={`Export ${s.name} as .skill`}>
+                            .skill
+                          </a>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
         )}
       </section>
     </>

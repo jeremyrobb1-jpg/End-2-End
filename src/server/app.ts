@@ -8,7 +8,7 @@ import { ImportError, MAX_ARCHIVE_BYTES, readArchive, readSkillMeta } from './ar
 import { AuthError, SESSION_MAX_AGE_SECONDS, type Session, endSession, login, resolveSession, setup, setupNeeded } from './auth.js';
 import { isolationStatus, pool, withTenant } from './db.js';
 import { scanFiles } from './scan.js';
-import { exportSkill, importSkill, listSkills } from './skills.js';
+import { InputError, exportSkill, getFile, getSkill, importSkill, listSkills, updateSkill } from './skills.js';
 
 type Env = { Variables: { session: Session } };
 
@@ -183,6 +183,55 @@ export function createApp() {
     },
   );
 
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const versionFrom = (raw: string | undefined): number | undefined | 'bad' => {
+    if (raw === undefined) return undefined;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 1 ? n : 'bad';
+  };
+
+  app.get('/api/skills/:id', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    const version = versionFrom(c.req.query('version'));
+    if (!UUID.test(id) || version === 'bad') return c.json({ error: 'not found' }, 404);
+    const detail = await withTenant(userId, orgId, async (db, role) => {
+      const d = await getSkill(db, id, version);
+      return d ? { ...d, canEdit: role === 'admin' || role === 'maintainer' } : null;
+    });
+    return detail ? c.json(detail) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.get('/api/skills/:id/file', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    const version = versionFrom(c.req.query('version'));
+    const path = c.req.query('path');
+    if (!UUID.test(id) || typeof version !== 'number' || !path) return c.json({ error: 'not found' }, 404);
+    const file = await withTenant(userId, orgId, (db) => getFile(db, id, version, path));
+    return file ? c.json(file) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.patch('/api/skills/:id', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    if (!UUID.test(id)) return c.json({ error: 'not found' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const outcome = await withTenant(userId, orgId, async (db, role) => {
+      if (role !== 'admin' && role !== 'maintainer') return 'forbidden' as const;
+      const found = await updateSkill(db, { orgId, userId, source: 'web' }, id, {
+        status: body.status,
+        tags: body.tags,
+        ownerUserId: body.ownerUserId,
+        teamId: body.teamId,
+      });
+      return found ? ('ok' as const) : ('missing' as const);
+    });
+    if (outcome === 'forbidden') return c.json({ error: 'Only admins and maintainers can change a skill.' }, 403);
+    if (outcome === 'missing') return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
   app.get('/api/skills/:id/export', async (c) => {
     const { userId, orgId } = c.get('session');
     const id = c.req.param('id');
@@ -204,7 +253,7 @@ export function createApp() {
 
   app.onError((err, c) => {
     if (err instanceof AuthError) return c.json({ error: err.message, code: err.code }, AUTH_STATUS[err.code]);
-    if (err instanceof ImportError) return c.json({ error: err.message }, 400);
+    if (err instanceof ImportError || err instanceof InputError) return c.json({ error: err.message }, 400);
     if (err instanceof HTTPException) return c.json({ error: 'Request refused.' }, err.status);
     console.error(err);
     return c.json({ error: 'Something went wrong on the server.' }, 500);

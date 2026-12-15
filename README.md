@@ -2,7 +2,7 @@
 
 One library for a company's AI skills across Claude and ChatGPT: real skill folders, versioned, reviewed, and audited.
 
-Status: build step 2 of 5 (import and export). Sign-in is a single master admin with a password; Microsoft SSO replaces it before go-live.
+Status: build step 3 of 5 (library and skill page). Sign-in is a single master admin with a password; Microsoft SSO replaces it before go-live.
 
 ## What exists
 
@@ -13,7 +13,9 @@ Status: build step 2 of 5 (import and export). Sign-in is a single master admin 
 - Import: drop a skill folder, `.zip`, or `.skill`. The archive is checked for size (30 MB), file count, and unsafe paths; `SKILL.md` front matter supplies the name and description. Importing a skill that already exists adds a version; identical files add nothing.
 - Secret scan on import (secretlint's recommended rules plus PEM private keys). A hit holds the import until the person removes the secret or explicitly continues. The secret itself is never stored in findings or echoed back.
 - Export: any version, as `.zip` or `.skill`, byte for byte what was imported.
-- Screens: Library, People, Activity, Status.
+- Library: search across name, description, tags and owner; filter by status and tag.
+- Skill page: SKILL.md rendered (front matter stripped, no remote images), a file browser for any version, version history with per-version export, and settings for status, owner, team and tags.
+- Screens: Library, Skill, People, Activity, Status.
 
 ### Lost admin password
 

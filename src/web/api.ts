@@ -16,12 +16,52 @@ export interface Skill {
   name: string;
   description: string;
   status: string;
+  tags: string[];
   updated_at: string;
   owner: string | null;
   version: number | null;
   file_count: number | null;
   total_bytes: string | null;
   warnings: number;
+}
+
+export const STATUS_LABEL: Record<string, string> = { active: 'Active', draft: 'Draft', deprecated: 'Deprecated' };
+
+export interface SkillDetail {
+  skill: {
+    id: string;
+    name: string;
+    description: string;
+    status: string;
+    tags: string[];
+    created_at: string;
+    updated_at: string;
+    owner_user_id: string | null;
+    owner: string | null;
+    team_id: string | null;
+    team: string | null;
+  };
+  versions: {
+    number: number;
+    message: string;
+    created_at: string;
+    file_count: number;
+    total_bytes: string;
+    author: string | null;
+    warnings: number;
+  }[];
+  shownVersion: number;
+  files: { path: string; size: number; sha256: string }[];
+  findings: Finding[];
+  canEdit: boolean;
+}
+
+export interface FileView {
+  path: string;
+  size: number;
+  binary: boolean;
+  text: string | null;
+  truncated: boolean;
 }
 
 export interface Finding {
@@ -102,10 +142,13 @@ async function errorFrom(res: Response): Promise<Error> {
   return new Error(body?.error ?? `The server answered ${res.status}.`);
 }
 
-export async function postJson(url: string, body: unknown): Promise<void> {
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function sendJson(method: string, url: string, body: unknown): Promise<void> {
+  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) throw await errorFrom(res);
 }
+
+export const postJson = (url: string, body: unknown) => sendJson('POST', url, body);
+export const patchJson = (url: string, body: unknown) => sendJson('PATCH', url, body);
 
 export async function importArchive(archive: Uint8Array, acknowledge: boolean): Promise<ImportOutcome> {
   const res = await fetch(`/api/skills/import${acknowledge ? '?acknowledge=1' : ''}`, {

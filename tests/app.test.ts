@@ -232,6 +232,52 @@ test('a file holding a secret blocks the import until it is acknowledged', async
   assert.equal(skills[0].warnings, 2);
 });
 
+test('a skill page lists versions and files, and serves file contents', async () => {
+  const id = (await (await authed('/api/skills')).json()).skills[0].id;
+  const detail = await (await authed(`/api/skills/${id}`)).json();
+  assert.equal(detail.skill.name, 'month-end-close');
+  assert.equal(detail.canEdit, true);
+  assert.ok(detail.versions.length >= 3);
+  assert.equal(detail.shownVersion, detail.versions[0].number);
+  assert.ok(detail.files.some((f: { path: string }) => f.path === 'SKILL.md'));
+
+  const v1 = await (await authed(`/api/skills/${id}?version=1`)).json();
+  assert.equal(v1.shownVersion, 1);
+  assert.equal(v1.files.length, 4);
+
+  const text = await (await authed(`/api/skills/${id}/file?version=1&path=${encodeURIComponent('scripts/close.py')}`)).json();
+  assert.equal(text.binary, false);
+  assert.equal(text.text, 'print("closing")\n');
+  const bin = await (await authed(`/api/skills/${id}/file?version=1&path=${encodeURIComponent('assets/template.bin')}`)).json();
+  assert.equal(bin.binary, true);
+  assert.equal(bin.text, null);
+  assert.equal(bin.size, 4096);
+
+  assert.equal((await authed(`/api/skills/${id}/file?version=1&path=nope.txt`)).status, 404);
+  assert.equal((await authed(`/api/skills/${id}?version=99`)).status, 404);
+  assert.equal((await authed('/api/skills/00000000-0000-4000-8000-000000000000')).status, 404);
+});
+
+test('an admin can set status, tags and owner, and bad values are refused', async () => {
+  const id = (await (await authed('/api/skills')).json()).skills[0].id;
+  const patch = (body: unknown) =>
+    authed(`/api/skills/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+  assert.equal((await patch({ status: 'deprecated', tags: ['Close', 'finance', 'close'] })).status, 200);
+  const after = (await (await authed(`/api/skills/${id}`)).json()).skill;
+  assert.equal(after.status, 'deprecated');
+  assert.deepEqual(after.tags, ['close', 'finance']);
+
+  assert.equal((await patch({ status: 'archived' })).status, 400);
+  assert.equal((await patch({ tags: ['has space'] })).status, 400);
+  assert.equal((await patch({ ownerUserId: '00000000-0000-4000-8000-000000000000' })).status, 400);
+  assert.equal((await patch({ ownerUserId: null })).status, 200);
+  assert.equal((await (await authed(`/api/skills/${id}`)).json()).skill.owner, null);
+
+  const { events } = await (await authed('/api/activity')).json();
+  assert.ok(events.some((e: { action: string }) => e.action === 'skill.updated'));
+});
+
 test('every import and export is in the audit log', async () => {
   const { events } = await (await authed('/api/activity')).json();
   const actions = events.map((e: { action: string }) => e.action);
@@ -240,7 +286,7 @@ test('every import and export is in the audit log', async () => {
   }
 });
 
-test('a viewer cannot import', async () => {
+test('a viewer can read a skill but cannot import or change it', async () => {
   const { orgId, viewerId } = await withSystem(async (db) => {
     const m = (await db.query<{ org_id: string; user_id: string }>("select org_id, user_id from memberships where role = 'viewer'")).rows[0]!;
     return { orgId: m.org_id, viewerId: m.user_id };
@@ -259,6 +305,17 @@ test('a viewer cannot import', async () => {
     body: skillZip({ 'x.md': strToU8('viewer was here') }),
   });
   assert.equal(res.status, 403);
+
+  const id = (await (await authed('/api/skills')).json()).skills[0].id;
+  const edit = await app.request(`/api/skills/${id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', cookie: `e2e_session=${token}` },
+    body: JSON.stringify({ status: 'draft' }),
+  });
+  assert.equal(edit.status, 403);
+  const read = await app.request(`/api/skills/${id}`, { headers: { cookie: `e2e_session=${token}` } });
+  assert.equal(read.status, 200);
+  assert.equal((await read.json()).canEdit, false);
 });
 
 test('another org cannot see or export these skills', async () => {

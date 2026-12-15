@@ -159,7 +159,7 @@ export async function exportSkill(db: Db, ctx: Ctx, skillId: string, versionNumb
 
 export async function listSkills(db: Db) {
   const r = await db.query(
-    `select s.id, s.name, s.description, s.status, s.updated_at,
+    `select s.id, s.name, s.description, s.status, s.tags, s.updated_at,
             u.display_name as owner,
             v.number as version, v.file_count, v.total_bytes,
             (select count(*)::int from version_findings f where f.version_id = v.id) as warnings
@@ -171,4 +171,183 @@ export async function listSkills(db: Db) {
       order by s.name`,
   );
   return r.rows;
+}
+
+// ------------------------------------------------------------ one skill
+
+export async function getSkill(db: Db, skillId: string, versionNumber?: number) {
+  const skill = (
+    await db.query(
+      `select s.id, s.name, s.description, s.status, s.tags, s.created_at, s.updated_at,
+              s.owner_user_id, u.display_name as owner, s.team_id, t.name as team
+         from skills s
+         left join users u on u.id = s.owner_user_id
+         left join teams t on t.id = s.team_id
+        where s.id = $1`,
+      [skillId],
+    )
+  ).rows[0];
+  if (!skill) return null;
+
+  const versions = (
+    await db.query<{ id: string; number: number }>(
+      `select v.id, v.number, v.message, v.created_at, v.file_count, v.total_bytes,
+              u.display_name as author,
+              (select count(*)::int from version_findings f where f.version_id = v.id) as warnings
+         from versions v left join users u on u.id = v.author_user_id
+        where v.skill_id = $1
+        order by v.number desc`,
+      [skillId],
+    )
+  ).rows;
+
+  const shown = versionNumber === undefined ? versions[0] : versions.find((v) => v.number === versionNumber);
+  if (!shown) return null;
+
+  const files = (await db.query('select path, size, sha256 from version_files where version_id = $1 order by path', [shown.id])).rows;
+  const findings = (
+    await db.query('select path, line, rule, message from version_findings where version_id = $1 order by path, line', [shown.id])
+  ).rows;
+
+  return {
+    skill,
+    versions: versions.map(({ id: _id, ...rest }) => rest),
+    shownVersion: shown.number,
+    files,
+    findings,
+  };
+}
+
+const MAX_TEXT_VIEW = 400 * 1024;
+
+export async function getFile(db: Db, skillId: string, versionNumber: number, path: string) {
+  const r = await db.query<{ size: number; content: Buffer }>(
+    `select f.size, b.content
+       from versions v
+       join version_files f on f.version_id = v.id
+       join blobs b on b.org_id = f.org_id and b.sha256 = f.sha256
+      where v.skill_id = $1 and v.number = $2 and f.path = $3`,
+    [skillId, versionNumber, path],
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+
+  const bytes = row.content;
+  let text: string | null = null;
+  if (!bytes.subarray(0, 8000).includes(0)) {
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, MAX_TEXT_VIEW));
+    } catch {
+      // A multi-byte character cut at the size limit also lands here; retry leniently for long files.
+      text = bytes.byteLength > MAX_TEXT_VIEW ? new TextDecoder('utf-8').decode(bytes.subarray(0, MAX_TEXT_VIEW)) : null;
+    }
+  }
+  return { path, size: row.size, binary: text === null, text, truncated: text !== null && bytes.byteLength > MAX_TEXT_VIEW };
+}
+
+export class InputError extends Error {}
+
+export interface SkillPatch {
+  status?: unknown;
+  tags?: unknown;
+  ownerUserId?: unknown;
+  teamId?: unknown;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function cleanTags(input: unknown): string[] {
+  if (!Array.isArray(input)) throw new InputError('Tags must be a list.');
+  const tags = [...new Set(input.map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : '')))].filter(Boolean);
+  if (tags.length > 12) throw new InputError('Use at most 12 tags.');
+  for (const t of tags) {
+    if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(t)) {
+      throw new InputError(`Tag "${t.slice(0, 40)}" must be up to 32 lowercase letters, numbers and hyphens.`);
+    }
+  }
+  return tags.sort();
+}
+
+/** Change a skill's status, tags, owner or team. Returns false when the skill does not exist. */
+export async function updateSkill(db: Db, ctx: Ctx, skillId: string, patch: SkillPatch): Promise<boolean> {
+  const current = (
+    await db.query<{ name: string; status: string; tags: string[]; owner_user_id: string | null; team_id: string | null }>(
+      'select name, status, tags, owner_user_id, team_id from skills where id = $1 for update',
+      [skillId],
+    )
+  ).rows[0];
+  if (!current) return false;
+
+  const changes: Record<string, unknown> = {};
+  const sets: string[] = [];
+  const values: unknown[] = [skillId];
+  const set = (column: string, value: unknown) => {
+    values.push(value);
+    sets.push(`${column} = $${values.length}`);
+  };
+
+  if (patch.status !== undefined) {
+    if (patch.status !== 'draft' && patch.status !== 'active' && patch.status !== 'deprecated') {
+      throw new InputError('Status must be draft, active or deprecated.');
+    }
+    if (patch.status !== current.status) {
+      set('status', patch.status);
+      changes.status = `${current.status} to ${patch.status}`;
+    }
+  }
+
+  if (patch.tags !== undefined) {
+    const tags = cleanTags(patch.tags);
+    if (tags.join(',') !== [...current.tags].sort().join(',')) {
+      set('tags', tags);
+      changes.tags = tags.join(' ') || 'none';
+    }
+  }
+
+  if (patch.ownerUserId !== undefined) {
+    const owner = patch.ownerUserId;
+    if (owner !== null && (typeof owner !== 'string' || !UUID.test(owner))) throw new InputError('Choose a valid owner.');
+    if (owner !== current.owner_user_id) {
+      if (owner !== null) {
+        // RLS limits memberships to this org, so this also proves the owner belongs to it.
+        const member = await db.query<{ display_name: string }>(
+          'select u.display_name from memberships m join users u on u.id = m.user_id where m.user_id = $1',
+          [owner],
+        );
+        if (!member.rows[0]) throw new InputError('The owner must be a member of this organization.');
+        changes.owner = member.rows[0].display_name;
+      } else {
+        changes.owner = 'none';
+      }
+      set('owner_user_id', owner);
+    }
+  }
+
+  if (patch.teamId !== undefined) {
+    const team = patch.teamId;
+    if (team !== null && (typeof team !== 'string' || !UUID.test(team))) throw new InputError('Choose a valid team.');
+    if (team !== current.team_id) {
+      if (team !== null) {
+        const found = await db.query<{ name: string }>('select name from teams where id = $1', [team]);
+        if (!found.rows[0]) throw new InputError('That team does not exist.');
+        changes.team = found.rows[0].name;
+      } else {
+        changes.team = 'none';
+      }
+      set('team_id', team);
+    }
+  }
+
+  if (sets.length === 0) return true;
+  await db.query(`update skills set ${sets.join(', ')}, updated_at = now() where id = $1`, values);
+  await audit(db, {
+    orgId: ctx.orgId,
+    actorUserId: ctx.userId,
+    action: 'skill.updated',
+    targetType: 'skill',
+    targetId: skillId,
+    source: ctx.source,
+    detail: { skill: current.name, ...changes },
+  });
+  return true;
 }

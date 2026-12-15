@@ -1,7 +1,8 @@
 import { type ReactNode, useState } from 'react';
-import { BrowserRouter, Link, NavLink, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Setup, SignIn } from './Auth';
 import { Library } from './Library';
+import { SkillPage } from './SkillPage';
 import { type AuditEvent, type AuthState, type Health, type Loaded, type Me, type Member, type Team, formatWhen, postJson, useJson } from './api';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -20,6 +21,7 @@ const ACTION_LABEL: Record<string, string> = {
   'skill.imported': 'Skill imported',
   'skill.version_created': 'New version imported',
   'skill.exported': 'Skill exported',
+  'skill.updated': 'Skill settings changed',
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -226,6 +228,8 @@ function NotFound() {
 }
 
 function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
+  const { pathname } = useLocation();
+  const inLibrary = pathname === '/' || pathname.startsWith('/skills/');
   async function signOut() {
     await postJson('/api/auth/logout', {}).catch(() => {});
     onSignedOut();
@@ -238,9 +242,9 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
             end2end
           </Link>
           <nav className="nav" aria-label="Main">
-            <NavLink to="/" end>
+            <Link to="/" aria-current={inLibrary ? 'page' : undefined}>
               Library
-            </NavLink>
+            </Link>
             <NavLink to="/people">People</NavLink>
             <NavLink to="/activity">Activity</NavLink>
             <NavLink to="/status">Status</NavLink>
@@ -259,6 +263,7 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
       <main className="page">
         <Routes>
           <Route path="/" element={<Library />} />
+          <Route path="/skills/:id" element={<SkillPage />} />
           <Route path="/people" element={<People />} />
           <Route path="/activity" element={<Activity />} />
           <Route path="/status" element={<Status />} />
