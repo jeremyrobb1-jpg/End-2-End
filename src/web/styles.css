@@ -2656,3 +2656,7 @@ tr.hiw-hidden {
     transition: none !important;
   }
 }
+
+.hiw-row + .hiw-status {
+  margin-top: 14px;
+}
