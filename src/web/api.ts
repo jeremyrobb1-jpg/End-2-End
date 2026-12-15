@@ -19,11 +19,38 @@ export interface Skill {
   tags: string[];
   updated_at: string;
   owner: string | null;
-  version: number | null;
-  file_count: number | null;
-  total_bytes: string | null;
+  published_version: number | null;
+  pending: number;
   warnings: number;
 }
+
+export interface Review {
+  skill_id: string;
+  name: string;
+  published_version: number | null;
+  number: number;
+  message: string;
+  created_at: string;
+  file_count: number;
+  author_user_id: string | null;
+  author: string | null;
+}
+
+export interface FileDiff {
+  path: string;
+  change: 'added' | 'removed' | 'changed';
+  note: string | null;
+  hunks: { oldStart: number; newStart: number; lines: string[] }[];
+}
+
+export interface VersionDiff {
+  from: number;
+  to: number;
+  files: FileDiff[];
+  unchanged: number;
+}
+
+export type VersionStatus = 'pending' | 'approved' | 'rejected' | 'superseded';
 
 export const STATUS_LABEL: Record<string, string> = { active: 'Active', draft: 'Draft', deprecated: 'Deprecated' };
 
@@ -40,6 +67,7 @@ export interface SkillDetail {
     owner: string | null;
     team_id: string | null;
     team: string | null;
+    published_version: number | null;
   };
   versions: {
     number: number;
@@ -47,13 +75,23 @@ export interface SkillDetail {
     created_at: string;
     file_count: number;
     total_bytes: string;
+    status: VersionStatus;
+    rollback_of: number | null;
+    author_user_id: string | null;
     author: string | null;
+    reviewer: string | null;
+    reviewed_at: string | null;
+    review_note: string;
     warnings: number;
   }[];
   shownVersion: number;
   files: { path: string; size: number; sha256: string }[];
   findings: Finding[];
   canEdit: boolean;
+  canPropose: boolean;
+  canReview: boolean;
+  requireSecondApprover: boolean;
+  me: string;
 }
 
 export interface FileView {
@@ -149,6 +187,7 @@ async function sendJson(method: string, url: string, body: unknown): Promise<voi
 
 export const postJson = (url: string, body: unknown) => sendJson('POST', url, body);
 export const patchJson = (url: string, body: unknown) => sendJson('PATCH', url, body);
+export const deleteJson = (url: string) => sendJson('DELETE', url, {});
 
 export async function importArchive(archive: Uint8Array, acknowledge: boolean): Promise<ImportOutcome> {
   const res = await fetch(`/api/skills/import${acknowledge ? '?acknowledge=1' : ''}`, {

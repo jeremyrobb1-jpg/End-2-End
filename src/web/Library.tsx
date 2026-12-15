@@ -17,12 +17,13 @@ function ResultRow({ result, onDecide }: { result: Result; onDecide: (accept: bo
     const o = result.outcome;
     return (
       <li className="result">
-        <span className="pass">{o.changed ? 'Imported' : 'No change'}</span>
+        <span className="pass">{o.changed ? 'Stored' : 'No change'}</span>
         <span>
           <span className="mono">{o.name}</span>{' '}
           {o.changed
-            ? `is now at version ${o.version}, ${plural(o.fileCount, 'file')}, ${formatBytes(o.totalBytes)}.`
-            : `already matches version ${o.version}. Nothing was stored.`}
+            ? `version ${o.version} is stored and awaiting review: ${plural(o.fileCount, 'file')}, ${formatBytes(o.totalBytes)}. `
+            : `already matches version ${o.version}. Nothing was stored. `}
+          {o.changed ? <Link to={`/skills/${o.skillId}?tab=changes`}>Review the changes</Link> : null}
         </span>
       </li>
     );
@@ -177,7 +178,8 @@ export function Library() {
       >
         <h2>{busy ? 'Importing…' : 'Drop skill folders here'}</h2>
         <p>
-          A folder with a SKILL.md at its top, or a .zip or .skill file. Dropping a skill that already exists adds a new version.
+          A folder with a SKILL.md at its top, or a .zip or .skill file. Every import is held for review before it becomes the published
+          version.
         </p>
         <p className="actions">
           <button type="button" className="button" disabled={busy} onClick={() => folderInput.current?.click()}>
@@ -284,7 +286,7 @@ export function Library() {
                     <th scope="col">What it does</th>
                     <th scope="col">Owner</th>
                     <th scope="col">Status</th>
-                    <th scope="col">Version</th>
+                    <th scope="col">Published</th>
                     <th scope="col">Updated</th>
                     <th scope="col">Export</th>
                   </tr>
@@ -304,21 +306,30 @@ export function Library() {
                             ))}
                           </ul>
                         ) : null}
-                        {s.warnings > 0 ? <span className="warn-line">{plural(s.warnings, 'possible secret')} accepted at import.</span> : null}
+                        {s.warnings > 0 ? <span className="warn-line">{plural(s.warnings, 'possible secret')} accepted in the published version.</span> : null}
                       </td>
                       <td className="nowrap">{s.owner ?? <span className="muted">No owner</span>}</td>
                       <td className={`nowrap status ${s.status}`}>{STATUS_LABEL[s.status] ?? s.status}</td>
-                      <td className="nowrap">{s.version ?? ''}</td>
+                      <td className="nowrap">
+                        {s.published_version ? `Version ${s.published_version}` : <span className="muted">Not yet</span>}
+                        {s.pending > 0 ? (
+                          <Link className="warn-line" to={`/skills/${s.id}?tab=changes`}>
+                            {s.pending} awaiting review
+                          </Link>
+                        ) : null}
+                      </td>
                       <td className="muted nowrap">{formatWhen(s.updated_at)}</td>
                       <td>
-                        <span className="export-links">
-                          <a href={`/api/skills/${s.id}/export`} download aria-label={`Export ${s.name} as .zip`}>
-                            .zip
-                          </a>
-                          <a href={`/api/skills/${s.id}/export?format=skill`} download aria-label={`Export ${s.name} as .skill`}>
-                            .skill
-                          </a>
-                        </span>
+                        {s.published_version ? (
+                          <span className="export-links">
+                            <a href={`/api/skills/${s.id}/export`} download aria-label={`Export ${s.name} as .zip`}>
+                              .zip
+                            </a>
+                            <a href={`/api/skills/${s.id}/export?format=skill`} download aria-label={`Export ${s.name} as .skill`}>
+                              .skill
+                            </a>
+                          </span>
+                        ) : null}
                       </td>
                     </tr>
                   ))}

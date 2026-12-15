@@ -1,22 +1,37 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import Markdown from 'react-markdown';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import remarkGfm from 'remark-gfm';
 import {
   type FileView,
   type Member,
   type SkillDetail,
   type Team,
+  type VersionDiff,
+  type VersionStatus,
   STATUS_LABEL,
   formatBytes,
   formatWhen,
   patchJson,
+  postJson,
   useJson,
 } from './api';
 
-type Tab = 'instructions' | 'files' | 'versions' | 'settings';
+type Tab = 'instructions' | 'files' | 'changes' | 'versions' | 'settings';
+type Version = SkillDetail['versions'][number];
 
 const FRONT_MATTER = /^﻿?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+
+function versionState(v: Version, published: number | null): { label: string; tone: string } {
+  if (v.number === published) return { label: 'Published', tone: 'pass' };
+  const map: Record<VersionStatus, { label: string; tone: string }> = {
+    pending: { label: 'Awaiting review', tone: 'waiting' },
+    approved: { label: 'Approved earlier', tone: 'muted' },
+    rejected: { label: 'Rejected', tone: 'fail' },
+    superseded: { label: 'Superseded', tone: 'muted' },
+  };
+  return map[v.status];
+}
 
 /** SKILL.md as people should read it: front matter removed, no remote images, links open in a new tab. */
 function Instructions({ source }: { source: string }) {
@@ -38,6 +53,19 @@ function Instructions({ source }: { source: string }) {
       </Markdown>
     </div>
   );
+}
+
+function SkillMdBody({ detail }: { detail: SkillDetail }) {
+  const file = useJson<FileView>(`/api/skills/${detail.skill.id}/file?version=${detail.shownVersion}&path=SKILL.md`);
+  if (file.state === 'loading') return <p className="state">Loading…</p>;
+  if (file.state === 'error' || file.data.text === null) {
+    return (
+      <p className="state error" role="alert">
+        Could not read SKILL.md for this version.
+      </p>
+    );
+  }
+  return <Instructions source={file.data.text} />;
 }
 
 function FileBody({ skillId, version, path }: { skillId: string; version: number; path: string }) {
@@ -71,6 +99,30 @@ function FileBody({ skillId, version, path }: { skillId: string; version: number
   );
 }
 
+function VersionPicker({ id, label, detail, value, onChange, allowNothing }: {
+  id: string;
+  label: string;
+  detail: SkillDetail;
+  value: number;
+  onChange: (n: number) => void;
+  allowNothing?: boolean;
+}) {
+  const published = detail.skill.published_version;
+  return (
+    <>
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value} onChange={(e) => onChange(Number(e.currentTarget.value))}>
+        {allowNothing ? <option value={0}>Nothing (show every file)</option> : null}
+        {detail.versions.map((v) => (
+          <option key={v.number} value={v.number}>
+            Version {v.number} ({versionState(v, published).label.toLowerCase()})
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
+
 function Files({ detail, onVersion }: { detail: SkillDetail; onVersion: (n: number) => void }) {
   const paths = detail.files.map((f) => f.path);
   const first = paths.includes('SKILL.md') ? 'SKILL.md' : paths[0];
@@ -79,20 +131,11 @@ function Files({ detail, onVersion }: { detail: SkillDetail; onVersion: (n: numb
     if (!open || !paths.includes(open)) setOpen(first);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail.shownVersion]);
-  const latest = detail.versions[0]?.number;
 
   return (
     <>
       <p className="toolbar">
-        <label htmlFor="version-pick">Showing</label>
-        <select id="version-pick" value={detail.shownVersion} onChange={(e) => onVersion(Number(e.currentTarget.value))}>
-          {detail.versions.map((v) => (
-            <option key={v.number} value={v.number}>
-              Version {v.number}
-              {v.number === latest ? ' (latest)' : ''}
-            </option>
-          ))}
-        </select>
+        <VersionPicker id="version-pick" label="Showing" detail={detail} value={detail.shownVersion} onChange={onVersion} />
       </p>
       {detail.findings.length > 0 ? (
         <p className="notice inline" role="note">
@@ -122,54 +165,259 @@ function Files({ detail, onVersion }: { detail: SkillDetail; onVersion: (n: numb
   );
 }
 
-function Versions({ detail }: { detail: SkillDetail }) {
+// -------------------------------------------------------------- changes
+
+const CHANGE_LABEL = { added: 'Added', removed: 'Removed', changed: 'Changed' } as const;
+
+function DiffView({ diff }: { diff: VersionDiff }) {
+  if (diff.files.length === 0) {
+    return (
+      <div className="empty">
+        <h2>No differences</h2>
+        <p>These two versions hold exactly the same files.</p>
+      </div>
+    );
+  }
+  const count = (c: string) => diff.files.filter((f) => f.change === c).length;
   return (
-    <table className="table">
-      <thead>
-        <tr>
-          <th scope="col">Version</th>
-          <th scope="col">Imported</th>
-          <th scope="col">By</th>
-          <th scope="col">Note</th>
-          <th scope="col">Files</th>
-          <th scope="col">Export</th>
-        </tr>
-      </thead>
-      <tbody>
-        {detail.versions.map((v) => (
-          <tr key={v.number}>
-            <td>{v.number}</td>
-            <td className="muted nowrap">{formatWhen(v.created_at)}</td>
-            <td>{v.author ?? <span className="muted">Unknown</span>}</td>
-            <td>
-              {v.message}
-              {v.warnings > 0 ? (
-                <span className="warn-line">{v.warnings === 1 ? '1 possible secret' : `${v.warnings} possible secrets`} accepted at import.</span>
-              ) : null}
-            </td>
-            <td className="nowrap">
-              {v.file_count}, {formatBytes(Number(v.total_bytes))}
-            </td>
-            <td>
-              <span className="export-links">
-                <a href={`/api/skills/${detail.skill.id}/export?version=${v.number}`} download aria-label={`Export version ${v.number} as .zip`}>
-                  .zip
-                </a>
-                <a
-                  href={`/api/skills/${detail.skill.id}/export?version=${v.number}&format=skill`}
-                  download
-                  aria-label={`Export version ${v.number} as .skill`}
-                >
-                  .skill
-                </a>
-              </span>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      <p className="diff-summary">
+        {count('changed')} changed, {count('added')} added, {count('removed')} removed, {diff.unchanged} unchanged
+      </p>
+      {diff.files.map((f) => (
+        <section key={f.path} className="diff-file" aria-label={`${CHANGE_LABEL[f.change]}: ${f.path}`}>
+          <h3>
+            <span className={`change ${f.change}`}>{CHANGE_LABEL[f.change]}</span>
+            <span className="mono">{f.path}</span>
+          </h3>
+          {f.note ? (
+            <p className="diff-note">{f.note}</p>
+          ) : f.hunks.length === 0 ? (
+            <p className="diff-note">The file is empty.</p>
+          ) : (
+            <div className="diff-body" tabIndex={0}>
+              {f.hunks.map((h, i) => (
+                <div key={i} className="hunk">
+                  {f.change === 'changed' ? <div className="hunk-head">Around line {h.newStart}</div> : null}
+                  {h.lines
+                    .filter((l) => !l.startsWith('\\'))
+                    .map((l, j) => (
+                      <div key={j} className={`line ${l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : ''}`}>
+                        <span className="sign" aria-hidden="true">
+                          {l[0] === ' ' ? '' : l[0]}
+                        </span>
+                        <span className="sr-only">{l[0] === '+' ? 'Added: ' : l[0] === '-' ? 'Removed: ' : ''}</span>
+                        {l.slice(1) || ' '}
+                      </div>
+                    ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ))}
+    </>
   );
 }
+
+function ReviewPanel({ detail, version, onDone }: { detail: SkillDetail; version: Version; onDone: () => void }) {
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const own = version.author_user_id === detail.me;
+  const blockedOwn = own && detail.requireSecondApprover;
+
+  async function decide(action: 'approve' | 'reject') {
+    if (action === 'reject' && !note.trim()) {
+      setError('Say why you are rejecting this version.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await postJson(`/api/skills/${detail.skill.id}/versions/${version.number}/${action}`, { note });
+      onDone();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  if (!detail.canReview) {
+    return (
+      <p className="notice inline" role="note">
+        Version {version.number} is awaiting review by an admin or maintainer.
+      </p>
+    );
+  }
+  return (
+    <div className="review">
+      <h2>Review version {version.number}</h2>
+      <p className="muted">
+        Proposed by {version.author ?? 'someone no longer here'} on {formatWhen(version.created_at)}. Approving makes it the published version.
+      </p>
+      {blockedOwn ? (
+        <p className="notice inline" role="note">
+          You proposed this version, so someone else with the admin or maintainer role must approve it. You can still reject it.
+        </p>
+      ) : null}
+      <div className="field">
+        <label htmlFor="review-note">Note</label>
+        <textarea id="review-note" rows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} aria-describedby="review-note-hint" />
+        <p id="review-note-hint" className="hint">
+          Optional when approving. Required when rejecting.
+        </p>
+      </div>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <p className="actions">
+        <button type="button" className="button secondary" disabled={busy} onClick={() => void decide('reject')}>
+          Reject
+        </button>
+        <button type="button" className="button" disabled={busy || blockedOwn} onClick={() => void decide('approve')}>
+          Approve and publish
+        </button>
+      </p>
+    </div>
+  );
+}
+
+function Changes({ detail, from, to, onPick, onDone }: {
+  detail: SkillDetail;
+  from: number;
+  to: number;
+  onPick: (from: number, to: number) => void;
+  onDone: () => void;
+}) {
+  const diff = useJson<VersionDiff>(`/api/skills/${detail.skill.id}/diff?from=${from}&to=${to}`);
+  const target = detail.versions.find((v) => v.number === to);
+  return (
+    <>
+      <p className="toolbar">
+        <VersionPicker id="diff-from" label="From" detail={detail} value={from} onChange={(n) => onPick(n, to)} allowNothing />
+        <VersionPicker id="diff-to" label="To" detail={detail} value={to} onChange={(n) => onPick(from, n)} />
+      </p>
+      {target?.status === 'pending' ? <ReviewPanel key={to} detail={detail} version={target} onDone={onDone} /> : null}
+      {target && target.status === 'rejected' ? (
+        <p className="notice inline" role="note">
+          Version {to} was rejected by {target.reviewer ?? 'a reviewer'}: {target.review_note}
+        </p>
+      ) : null}
+      {diff.state === 'loading' ? (
+        <p className="state">Comparing…</p>
+      ) : diff.state === 'error' ? (
+        <p className="state error" role="alert">
+          Could not compare these versions. {diff.message}
+        </p>
+      ) : (
+        <DiffView diff={diff.data} />
+      )}
+    </>
+  );
+}
+
+// ------------------------------------------------------------- versions
+
+function Versions({ detail, onCompare, onDone }: { detail: SkillDetail; onCompare: (from: number, to: number) => void; onDone: () => void }) {
+  const published = detail.skill.published_version;
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function rollBack(n: number) {
+    setBusy(true);
+    setError('');
+    try {
+      await postJson(`/api/skills/${detail.skill.id}/versions/${n}/rollback`, {});
+      onDone();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <table className="table">
+        <thead>
+          <tr>
+            <th scope="col">Version</th>
+            <th scope="col">State</th>
+            <th scope="col">Proposed</th>
+            <th scope="col">Review</th>
+            <th scope="col">Files</th>
+            <th scope="col">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {detail.versions.map((v) => {
+            const state = versionState(v, published);
+            const previous = detail.versions.find((o) => o.number < v.number && o.status === 'approved')?.number ?? 0;
+            return (
+              <tr key={v.number}>
+                <td>{v.number}</td>
+                <td className={`nowrap ${state.tone}`}>{state.label}</td>
+                <td>
+                  {v.message}
+                  <span className="sub">
+                    {v.author ?? 'Unknown'}, {formatWhen(v.created_at)}
+                  </span>
+                  {v.warnings > 0 ? (
+                    <span className="warn-line">{v.warnings === 1 ? '1 possible secret' : `${v.warnings} possible secrets`} accepted at import.</span>
+                  ) : null}
+                </td>
+                <td>
+                  {v.reviewer ? (
+                    <>
+                      {v.status === 'rejected' ? 'Rejected' : 'Approved'} by {v.reviewer}
+                      <span className="sub">{v.reviewed_at ? formatWhen(v.reviewed_at) : ''}</span>
+                      {v.review_note ? <span className="sub">“{v.review_note}”</span> : null}
+                    </>
+                  ) : v.status === 'pending' ? (
+                    <span className="muted">Not reviewed yet</span>
+                  ) : v.status === 'superseded' ? (
+                    <span className="muted">Overtaken by a newer version</span>
+                  ) : (
+                    <span className="muted">Imported before review existed</span>
+                  )}
+                </td>
+                <td className="nowrap">
+                  {v.file_count}, {formatBytes(Number(v.total_bytes))}
+                </td>
+                <td>
+                  <span className="row-actions">
+                    <button type="button" className="link" onClick={() => onCompare(v.status === 'pending' ? (published ?? 0) : previous, v.number)}>
+                      {v.status === 'pending' ? 'Review' : 'See changes'}
+                    </button>
+                    {v.status === 'approved' && v.number !== published && detail.canPropose ? (
+                      <button type="button" className="link" disabled={busy} onClick={() => void rollBack(v.number)}>
+                        Roll back to this
+                      </button>
+                    ) : null}
+                    <a href={`/api/skills/${detail.skill.id}/export?version=${v.number}`} download aria-label={`Export version ${v.number} as .zip`}>
+                      .zip
+                    </a>
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="hint center">Rolling back creates a new version with the old files. It goes through review like any other change.</p>
+    </>
+  );
+}
+
+// ------------------------------------------------------------- settings
 
 function Settings({ detail, onSaved }: { detail: SkillDetail; onSaved: () => void }) {
   const members = useJson<{ members: Member[] }>('/api/members');
@@ -243,24 +491,13 @@ function Settings({ detail, onSaved }: { detail: SkillDetail; onSaved: () => voi
   );
 }
 
-function SkillMdBody({ detail }: { detail: SkillDetail }) {
-  const file = useJson<FileView>(`/api/skills/${detail.skill.id}/file?version=${detail.shownVersion}&path=SKILL.md`);
-  if (file.state === 'loading') return <p className="state">Loading…</p>;
-  if (file.state === 'error' || file.data.text === null) {
-    return (
-      <p className="state error" role="alert">
-        Could not read SKILL.md for this version.
-      </p>
-    );
-  }
-  return <Instructions source={file.data.text} />;
-}
+// ----------------------------------------------------------------- page
 
 export function SkillPage() {
   const { id = '' } = useParams();
+  const [params, setParams] = useSearchParams();
   const [version, setVersion] = useState<number | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [tab, setTab] = useState<Tab>('instructions');
   const result = useJson<SkillDetail>(`/api/skills/${id}?r=${refresh}${version ? `&version=${version}` : ''}`);
   // Keep the last good page on screen while a new version or a save is loading.
   const [detail, setDetail] = useState<SkillDetail | null>(null);
@@ -283,13 +520,33 @@ export function SkillPage() {
   }
 
   const s = detail.skill;
-  const latest = detail.versions[0];
+  const published = s.published_version;
+  const publishedRow = detail.versions.find((v) => v.number === published);
+  const pending = detail.versions.filter((v) => v.status === 'pending');
+  const newestPending = pending[0];
+
   const tabs: { key: Tab; label: string }[] = [
     { key: 'instructions', label: 'Instructions' },
     { key: 'files', label: `Files (${detail.files.length})` },
+    { key: 'changes', label: pending.length > 0 ? `Changes (${pending.length} to review)` : 'Changes' },
     { key: 'versions', label: `Versions (${detail.versions.length})` },
     ...(detail.canEdit ? [{ key: 'settings' as Tab, label: 'Settings' }] : []),
   ];
+  const wantedTab = params.get('tab') as Tab | null;
+  const tab: Tab = tabs.some((t) => t.key === wantedTab) ? wantedTab! : 'instructions';
+
+  // What the Changes tab compares: the address if it names versions, else the newest proposal
+  // against what is published, else the published version against the approved one before it.
+  const numbers = new Set(detail.versions.map((v) => v.number));
+  const defaultTo = newestPending?.number ?? published ?? detail.versions[0]!.number;
+  const to = numbers.has(Number(params.get('to'))) ? Number(params.get('to')) : defaultTo;
+  const beforeTo = detail.versions.find((v) => v.number < to && v.status === 'approved')?.number ?? 0;
+  const defaultFrom = newestPending && to === newestPending.number ? (published ?? 0) : beforeTo;
+  const fromParam = params.get('from');
+  const from = fromParam !== null && (fromParam === '0' || numbers.has(Number(fromParam))) ? Number(fromParam) : defaultFrom;
+
+  const go = (next: Tab, extra: Record<string, string> = {}) => setParams({ tab: next, ...extra });
+  const reload = () => setRefresh((n) => n + 1);
 
   return (
     <>
@@ -313,8 +570,8 @@ export function SkillPage() {
             <dd>{s.team ?? 'No team'}</dd>
           </div>
           <div>
-            <dt>Latest</dt>
-            <dd>{latest ? `Version ${latest.number}, ${formatWhen(latest.created_at)}` : 'None'}</dd>
+            <dt>Published</dt>
+            <dd>{publishedRow ? `Version ${publishedRow.number}` : 'Nothing yet'}</dd>
           </div>
         </dl>
         {s.tags.length > 0 ? (
@@ -326,9 +583,18 @@ export function SkillPage() {
         ) : null}
       </header>
 
+      {newestPending && tab !== 'changes' ? (
+        <p className="notice inline center" role="note">
+          Version {newestPending.number} is awaiting review.{' '}
+          <button type="button" className="link" onClick={() => go('changes')}>
+            {detail.canReview ? 'Review the changes' : 'See the changes'}
+          </button>
+        </p>
+      ) : null}
+
       <div className="tabs" role="tablist" aria-label="Skill sections">
         {tabs.map((t) => (
-          <button key={t.key} type="button" role="tab" id={`tab-${t.key}`} aria-selected={tab === t.key} aria-controls="tabpanel" onClick={() => setTab(t.key)}>
+          <button key={t.key} type="button" role="tab" id={`tab-${t.key}`} aria-selected={tab === t.key} aria-controls="tabpanel" onClick={() => go(t.key)}>
             {t.label}
           </button>
         ))}
@@ -337,17 +603,32 @@ export function SkillPage() {
       <section id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="tabpanel">
         {tab === 'instructions' ? (
           <>
-            {detail.shownVersion !== latest?.number ? (
+            {detail.shownVersion !== published ? (
               <p className="notice inline" role="note">
-                Showing version {detail.shownVersion}, not the latest.
+                Showing version {detail.shownVersion}, which is not the published version.
               </p>
             ) : null}
             <SkillMdBody key={detail.shownVersion} detail={detail} />
           </>
         ) : null}
         {tab === 'files' ? <Files detail={detail} onVersion={setVersion} /> : null}
-        {tab === 'versions' ? <Versions detail={detail} /> : null}
-        {tab === 'settings' && detail.canEdit ? <Settings detail={detail} onSaved={() => setRefresh((n) => n + 1)} /> : null}
+        {tab === 'changes' ? (
+          <Changes
+            detail={detail}
+            from={from}
+            to={to}
+            onPick={(f, t) => go('changes', { from: String(f), to: String(t) })}
+            onDone={() => {
+              setVersion(null);
+              reload();
+              go('versions');
+            }}
+          />
+        ) : null}
+        {tab === 'versions' ? (
+          <Versions detail={detail} onCompare={(f, t) => go('changes', { from: String(f), to: String(t) })} onDone={reload} />
+        ) : null}
+        {tab === 'settings' && detail.canEdit ? <Settings detail={detail} onSaved={reload} /> : null}
       </section>
     </>
   );

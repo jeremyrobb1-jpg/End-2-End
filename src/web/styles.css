@@ -812,3 +812,225 @@ h2,
   color: #14532d;
   font-size: 14px;
 }
+
+/* ------------------------------------------------------------- review */
+
+.count-badge {
+  display: inline-block;
+  margin-left: 6px;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.waiting {
+  color: var(--notice-ink);
+}
+
+.sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.center {
+  text-align: center;
+}
+
+.notice.inline.center {
+  margin-bottom: 24px;
+}
+
+button.link {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+button.link:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+button.link.danger {
+  color: var(--removed);
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.review {
+  max-width: 640px;
+  margin: 0 auto 32px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.review h2 {
+  font-size: 20px;
+  font-weight: 600;
+  text-align: center;
+  margin: 0 0 8px;
+}
+
+.review > .muted {
+  text-align: center;
+  margin: 0 0 16px;
+}
+
+.review .actions {
+  justify-content: flex-end;
+}
+
+.field textarea {
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  padding: 9px 12px;
+  border: 1px solid #b9bfca;
+  border-radius: var(--radius);
+  background: var(--surface);
+  resize: vertical;
+}
+
+.diff-summary {
+  text-align: center;
+  color: var(--ink-muted);
+  margin: 0 0 16px;
+}
+
+.diff-file {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+
+.diff-file h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 16px;
+  font-size: 14px;
+  font-weight: 400;
+  border-bottom: 1px solid var(--border);
+}
+
+.change {
+  font-weight: 500;
+  min-width: 68px;
+}
+
+.change.added {
+  color: var(--added);
+}
+
+.change.removed {
+  color: var(--removed);
+}
+
+.change.changed {
+  color: var(--notice-ink);
+}
+
+.diff-note {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--ink-muted);
+  font-size: 14px;
+}
+
+.diff-body {
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.hunk + .hunk {
+  border-top: 1px solid var(--border);
+}
+
+.hunk-head {
+  padding: 4px 16px;
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--ink-muted);
+  background: var(--bg);
+}
+
+.line {
+  white-space: pre;
+  padding: 0 16px 0 0;
+  min-width: max-content;
+}
+
+.line .sign {
+  display: inline-block;
+  width: 32px;
+  text-align: center;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.line.add {
+  background: #e6f4ec;
+}
+
+.line.del {
+  background: #fdecea;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.inline-select {
+  font: inherit;
+  color: var(--ink);
+  padding: 5px 8px;
+  border: 1px solid #b9bfca;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.check {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  font-weight: 500;
+}
+
+.check input {
+  margin-top: 4px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.check .hint {
+  display: block;
+  font-weight: 400;
+}

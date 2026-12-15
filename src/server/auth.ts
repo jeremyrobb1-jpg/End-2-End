@@ -47,9 +47,9 @@ export async function verifyPassword(password: string, stored: string): Promise<
 // Verified against when the email is unknown, so both paths take the same time.
 const DUMMY_HASH = hashPassword(randomBytes(18).toString('base64'));
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function checkPassword(password: unknown): string {
+export function checkPassword(password: unknown): string {
   if (typeof password !== 'string' || password.length < 12) {
     throw new AuthError('invalid_input', 'Use a password of at least 12 characters.');
   }
@@ -57,7 +57,7 @@ function checkPassword(password: unknown): string {
   return password;
 }
 
-function clean(value: unknown, label: string, max: number): string {
+export function clean(value: unknown, label: string, max: number): string {
   if (typeof value !== 'string' || !value.trim()) throw new AuthError('invalid_input', `Enter ${label}.`);
   const v = value.trim();
   if (v.length > max) throw new AuthError('invalid_input', `Keep ${label} under ${max} characters.`);

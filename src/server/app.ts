@@ -8,7 +8,21 @@ import { ImportError, MAX_ARCHIVE_BYTES, readArchive, readSkillMeta } from './ar
 import { AuthError, SESSION_MAX_AGE_SECONDS, type Session, endSession, login, resolveSession, setup, setupNeeded } from './auth.js';
 import { isolationStatus, pool, withTenant } from './db.js';
 import { scanFiles } from './scan.js';
-import { InputError, exportSkill, getFile, getSkill, importSkill, listSkills, updateSkill } from './skills.js';
+import { addMember, changeRole, getOrgSettings, removeMember, setRequireSecondApprover } from './members.js';
+import {
+  InputError,
+  RefusedError,
+  diffVersions,
+  exportSkill,
+  getFile,
+  getSkill,
+  importSkill,
+  listReviews,
+  listSkills,
+  proposeRollback,
+  reviewVersion,
+  updateSkill,
+} from './skills.js';
 
 type Env = { Variables: { session: Session } };
 
@@ -30,6 +44,8 @@ function clientIp(c: Context): string {
 }
 
 const AUTH_STATUS = { setup_closed: 409, invalid_input: 400, bad_credentials: 401, rate_limited: 429 } as const;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function createApp() {
   const app = new Hono<Env>();
@@ -131,6 +147,42 @@ export function createApp() {
     return c.json({ teams: rows });
   });
 
+  app.post('/api/members', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const id = await addMember(c.get('session'), { name: body.name, email: body.email, role: body.role, password: body.password });
+    return c.json({ id }, 201);
+  });
+
+  app.patch('/api/members/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!UUID.test(id) || !(await changeRole(c.get('session'), id, body.role))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/members/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!UUID.test(id) || !(await removeMember(c.get('session'), id))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/org', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json(await withTenant(userId, orgId, (db) => getOrgSettings(db, orgId)));
+  });
+
+  app.patch('/api/org', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    await setRequireSecondApprover(c.get('session'), body.requireSecondApprover);
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/reviews', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const reviews = await withTenant(userId, orgId, (db) => listReviews(db));
+    return c.json({ reviews });
+  });
+
   app.get('/api/activity', async (c) => {
     const { userId, orgId } = c.get('session');
     const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200);
@@ -183,7 +235,6 @@ export function createApp() {
     },
   );
 
-  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const versionFrom = (raw: string | undefined): number | undefined | 'bad' => {
     if (raw === undefined) return undefined;
     const n = Number(raw);
@@ -197,7 +248,16 @@ export function createApp() {
     if (!UUID.test(id) || version === 'bad') return c.json({ error: 'not found' }, 404);
     const detail = await withTenant(userId, orgId, async (db, role) => {
       const d = await getSkill(db, id, version);
-      return d ? { ...d, canEdit: role === 'admin' || role === 'maintainer' } : null;
+      if (!d) return null;
+      const settings = await getOrgSettings(db, orgId);
+      return {
+        ...d,
+        canEdit: role === 'admin' || role === 'maintainer',
+        canPropose: role !== 'viewer',
+        canReview: role === 'admin' || role === 'maintainer',
+        requireSecondApprover: settings.requireSecondApprover,
+        me: userId,
+      };
     });
     return detail ? c.json(detail) : c.json({ error: 'not found' }, 404);
   });
@@ -232,6 +292,36 @@ export function createApp() {
     return c.json({ ok: true });
   });
 
+  app.get('/api/skills/:id/diff', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    const from = Number(c.req.query('from') ?? '0');
+    const to = Number(c.req.query('to'));
+    if (!UUID.test(id) || !Number.isInteger(from) || from < 0 || !Number.isInteger(to) || to < 1) return c.json({ error: 'not found' }, 404);
+    const diff = await withTenant(userId, orgId, (db) => diffVersions(db, id, from, to));
+    return diff ? c.json(diff) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.post('/api/skills/:id/versions/:n/:action', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    const n = Number(c.req.param('n'));
+    const action = c.req.param('action');
+    if (!UUID.test(id) || !Number.isInteger(n) || n < 1) return c.json({ error: 'not found' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const ctx = { orgId, userId, source: 'web' as const };
+
+    if (action === 'approve' || action === 'reject') {
+      const found = await withTenant(userId, orgId, (db, role) => reviewVersion(db, ctx, role, id, n, action, body.note));
+      return found ? c.json({ ok: true }) : c.json({ error: 'not found' }, 404);
+    }
+    if (action === 'rollback') {
+      const version = await withTenant(userId, orgId, (db, role) => proposeRollback(db, ctx, role, id, n));
+      return version ? c.json({ version }, 201) : c.json({ error: 'not found' }, 404);
+    }
+    return c.json({ error: 'not found' }, 404);
+  });
+
   app.get('/api/skills/:id/export', async (c) => {
     const { userId, orgId } = c.get('session');
     const id = c.req.param('id');
@@ -242,7 +332,7 @@ export function createApp() {
     const ext = c.req.query('format') === 'skill' ? 'skill' : 'zip';
 
     const out = await withTenant(userId, orgId, (db) => exportSkill(db, { orgId, userId, source: 'web' }, id, version));
-    if (!out) return c.json({ error: 'not found' }, 404);
+    if (!out) return c.json({ error: 'No published version of this skill exists yet.' }, 404);
     return c.body(out.archive as Uint8Array<ArrayBuffer>, 200, {
       'Content-Type': 'application/zip',
       'Content-Disposition': `attachment; filename="${out.name}-v${out.version}.${ext}"`,
@@ -254,6 +344,7 @@ export function createApp() {
   app.onError((err, c) => {
     if (err instanceof AuthError) return c.json({ error: err.message, code: err.code }, AUTH_STATUS[err.code]);
     if (err instanceof ImportError || err instanceof InputError) return c.json({ error: err.message }, 400);
+    if (err instanceof RefusedError) return c.json({ error: err.message }, 403);
     if (err instanceof HTTPException) return c.json({ error: 'Request refused.' }, err.status);
     console.error(err);
     return c.json({ error: 'Something went wrong on the server.' }, 500);

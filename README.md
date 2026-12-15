@@ -2,7 +2,7 @@
 
 One library for a company's AI skills across Claude and ChatGPT: real skill folders, versioned, reviewed, and audited.
 
-Status: build step 3 of 5 (library and skill page). Sign-in is a single master admin with a password; Microsoft SSO replaces it before go-live.
+Status: build step 4 of 5 (versions and review). Sign-in is a single master admin with a password; Microsoft SSO replaces it before go-live.
 
 ## What exists
 
@@ -15,7 +15,11 @@ Status: build step 3 of 5 (library and skill page). Sign-in is a single master a
 - Export: any version, as `.zip` or `.skill`, byte for byte what was imported.
 - Library: search across name, description, tags and owner; filter by status and tag.
 - Skill page: SKILL.md rendered (front matter stripped, no remote images), a file browser for any version, version history with per-version export, and settings for status, owner, team and tags.
-- Screens: Library, Skill, People, Activity, Status.
+- Review: every import or rollback creates a pending version. Only an admin or maintainer can approve it, and by default not the person who proposed it. Approving makes it the published version; exports default to the published version. Rejecting requires a reason.
+- Diff: file-level and line-level comparison between any two versions.
+- Rollback: proposes a new version holding an earlier approved version's files; it goes through review like any change.
+- People: an admin adds members with a starting password, changes roles, and removes members (which signs them out everywhere). The last admin cannot be demoted or removed.
+- Screens: Library, Skill, Reviews, People, Activity, Status.
 
 ### Lost admin password
 

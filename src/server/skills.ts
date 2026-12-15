@@ -1,18 +1,14 @@
-// Storing and retrieving skills. Every function here runs inside withTenant,
-// so row-level security already limits it to one org.
+// Storing, reviewing and retrieving skills. Every function here runs inside
+// withTenant, so row-level security already limits it to one org.
 import { createHash } from 'node:crypto';
+import { structuredPatch } from 'diff';
 import { type SkillFile, type SkillMeta, writeArchive } from './archive.js';
-import { type Db, audit } from './db.js';
+import { type Db, type Role, audit } from './db.js';
 import type { Finding } from './scan.js';
 
-export interface ImportResult {
-  skillId: string;
-  name: string;
-  version: number;
-  changed: boolean; // false when the upload is identical to the latest version
-  fileCount: number;
-  totalBytes: number;
-}
+export class InputError extends Error {}
+/** The request is understood but not allowed for this person or in this state. */
+export class RefusedError extends Error {}
 
 interface Ctx {
   orgId: string;
@@ -20,7 +16,61 @@ interface Ctx {
   source: 'web' | 'mcp' | 'api';
 }
 
+interface ManifestEntry {
+  path: string;
+  sha256: string;
+  size: number;
+}
+
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+async function manifestOf(db: Db, versionId: string): Promise<ManifestEntry[]> {
+  return (await db.query<ManifestEntry>('select path, sha256, size from version_files where version_id = $1 order by path', [versionId])).rows;
+}
+
+const sameManifest = (a: ManifestEntry[], b: ManifestEntry[]) =>
+  a.length === b.length && a.every((f, i) => f.path === b[i]!.path && f.sha256 === b[i]!.sha256);
+
+/** Every new version starts pending. Only reviewVersion can make one live. */
+async function createVersion(
+  db: Db,
+  ctx: Ctx,
+  skillId: string,
+  manifest: ManifestEntry[],
+  message: string,
+  rollbackOf: number | null,
+): Promise<{ id: string; number: number }> {
+  const last = await db.query<{ number: number }>('select coalesce(max(number), 0) as number from versions where skill_id = $1', [skillId]);
+  const number = last.rows[0]!.number + 1;
+  const totalBytes = manifest.reduce((n, f) => n + f.size, 0);
+  const id = (
+    await db.query<{ id: string }>(
+      `insert into versions (org_id, skill_id, number, message, author_user_id, file_count, total_bytes, status, rollback_of)
+       values ($1, $2, $3, $4, $5, $6, $7, 'pending', $8) returning id`,
+      [ctx.orgId, skillId, number, message, ctx.userId, manifest.length, totalBytes, rollbackOf],
+    )
+  ).rows[0]!.id;
+  await db.query(
+    `insert into version_files (org_id, version_id, path, sha256, size)
+     select $1, $2, t.path, t.sha256, t.size
+       from unnest($3::text[], $4::text[], $5::int[]) as t(path, sha256, size)`,
+    [ctx.orgId, id, manifest.map((f) => f.path), manifest.map((f) => f.sha256), manifest.map((f) => f.size)],
+  );
+  await db.query('update skills set updated_at = now() where id = $1', [skillId]);
+  return { id, number };
+}
+
+// --------------------------------------------------------------- import
+
+export interface ImportResult {
+  skillId: string;
+  name: string;
+  version: number;
+  changed: boolean; // false when the upload is identical to the newest live or pending version
+  fileCount: number;
+  totalBytes: number;
+}
 
 export async function importSkill(
   db: Db,
@@ -29,34 +79,25 @@ export async function importSkill(
   files: SkillFile[],
   acknowledgedFindings: Finding[],
 ): Promise<ImportResult> {
-  const manifest = files.map((f) => ({ path: f.path, sha256: sha256(f.content), size: f.content.byteLength, content: f.content }));
+  const withContent = files.map((f) => ({ path: f.path, sha256: sha256(f.content), size: f.content.byteLength, content: f.content }));
+  const manifest: ManifestEntry[] = withContent.map(({ path, sha256, size }) => ({ path, sha256, size }));
   const totalBytes = manifest.reduce((n, f) => n + f.size, 0);
 
   // Lock the skill row (if any) so two imports cannot claim the same version number.
   const existing = await db.query<{ id: string }>('select id from skills where name = $1 for update', [meta.name]);
   let skillId = existing.rows[0]?.id;
   const isNew = !skillId;
-  let latest = 0;
 
   if (skillId) {
-    const v = await db.query<{ id: string; number: number }>(
-      'select id, number from versions where skill_id = $1 order by number desc limit 1',
+    const newest = await db.query<{ id: string; number: number }>(
+      `select id, number from versions
+        where skill_id = $1 and status in ('pending', 'approved')
+        order by number desc limit 1`,
       [skillId],
     );
-    if (v.rows[0]) {
-      latest = v.rows[0].number;
-      const prev = await db.query<{ path: string; sha256: string }>(
-        'select path, sha256 from version_files where version_id = $1 order by path',
-        [v.rows[0].id],
-      );
-      const same =
-        prev.rows.length === manifest.length &&
-        prev.rows.every((r, i) => r.path === manifest[i]!.path && r.sha256 === manifest[i]!.sha256);
-      if (same) {
-        return { skillId, name: meta.name, version: latest, changed: false, fileCount: manifest.length, totalBytes };
-      }
+    if (newest.rows[0] && sameManifest(await manifestOf(db, newest.rows[0].id), manifest)) {
+      return { skillId, name: meta.name, version: newest.rows[0].number, changed: false, fileCount: manifest.length, totalBytes };
     }
-    await db.query('update skills set description = $2, updated_at = now() where id = $1', [skillId, meta.description]);
   } else {
     skillId = (
       await db.query<{ id: string }>(
@@ -67,36 +108,28 @@ export async function importSkill(
   }
 
   const stored = new Set<string>();
-  for (const f of manifest) {
+  for (const f of withContent) {
     if (stored.has(f.sha256)) continue;
     stored.add(f.sha256);
-    await db.query(
-      'insert into blobs (org_id, sha256, size, content) values ($1, $2, $3, $4) on conflict do nothing',
-      [ctx.orgId, f.sha256, f.size, Buffer.from(f.content)],
-    );
+    await db.query('insert into blobs (org_id, sha256, size, content) values ($1, $2, $3, $4) on conflict do nothing', [
+      ctx.orgId,
+      f.sha256,
+      f.size,
+      Buffer.from(f.content),
+    ]);
   }
 
-  const number = latest + 1;
-  const versionId = (
-    await db.query<{ id: string }>(
-      `insert into versions (org_id, skill_id, number, message, author_user_id, file_count, total_bytes)
-       values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-      [ctx.orgId, skillId, number, isNew ? 'Imported' : 'New version imported', ctx.userId, manifest.length, totalBytes],
-    )
-  ).rows[0]!.id;
-
-  await db.query(
-    `insert into version_files (org_id, version_id, path, sha256, size)
-     select $1, $2, t.path, t.sha256, t.size
-       from unnest($3::text[], $4::text[], $5::int[]) as t(path, sha256, size)`,
-    [ctx.orgId, versionId, manifest.map((f) => f.path), manifest.map((f) => f.sha256), manifest.map((f) => f.size)],
-  );
+  const version = await createVersion(db, ctx, skillId, manifest, isNew ? 'Imported' : 'New version imported', null);
 
   for (const f of acknowledgedFindings) {
-    await db.query(
-      'insert into version_findings (org_id, version_id, path, line, rule, message) values ($1, $2, $3, $4, $5, $6)',
-      [ctx.orgId, versionId, f.path, f.line, f.rule, f.message],
-    );
+    await db.query('insert into version_findings (org_id, version_id, path, line, rule, message) values ($1, $2, $3, $4, $5, $6)', [
+      ctx.orgId,
+      version.id,
+      f.path,
+      f.line,
+      f.rule,
+      f.message,
+    ]);
   }
 
   await audit(db, {
@@ -108,14 +141,208 @@ export async function importSkill(
     source: ctx.source,
     detail: {
       skill: meta.name,
-      version: number,
+      version: version.number,
       files: manifest.length,
       ...(acknowledgedFindings.length ? { secret_warnings_accepted: acknowledgedFindings.length } : {}),
     },
   });
 
-  return { skillId, name: meta.name, version: number, changed: true, fileCount: manifest.length, totalBytes };
+  return { skillId, name: meta.name, version: version.number, changed: true, fileCount: manifest.length, totalBytes };
 }
+
+// --------------------------------------------------------------- review
+
+export async function reviewVersion(
+  db: Db,
+  ctx: Ctx,
+  role: Role,
+  skillId: string,
+  number: number,
+  decision: 'approve' | 'reject',
+  noteInput: unknown,
+): Promise<boolean> {
+  const note = typeof noteInput === 'string' ? noteInput.trim() : '';
+  if (note.length > 2000) throw new InputError('Keep the note under 2,000 characters.');
+  if (role !== 'admin' && role !== 'maintainer') throw new RefusedError('Only admins and maintainers can review a version.');
+
+  const skill = (await db.query<{ name: string }>('select name from skills where id = $1 for update', [skillId])).rows[0];
+  if (!skill) return false;
+  const version = (
+    await db.query<{ id: string; status: string; author_user_id: string | null }>(
+      'select id, status, author_user_id from versions where skill_id = $1 and number = $2',
+      [skillId, number],
+    )
+  ).rows[0];
+  if (!version) return false;
+  if (version.status !== 'pending') throw new RefusedError('This version has already been reviewed.');
+
+  if (decision === 'approve') {
+    const org = (await db.query<{ require_second_approver: boolean }>('select require_second_approver from orgs where id = $1', [ctx.orgId])).rows[0]!;
+    if (org.require_second_approver && version.author_user_id === ctx.userId) {
+      throw new RefusedError('You proposed this version, so someone else must approve it.');
+    }
+    const description = await descriptionOf(db, version.id);
+    await db.query("update versions set status = 'approved', reviewed_by = $2, reviewed_at = now(), review_note = $3 where id = $1", [
+      version.id,
+      ctx.userId,
+      note,
+    ]);
+    // Older proposals are overtaken by this one.
+    await db.query("update versions set status = 'superseded' where skill_id = $1 and status = 'pending' and number < $2", [skillId, number]);
+    await db.query('update skills set published_version = $2, description = coalesce($3, description), updated_at = now() where id = $1', [
+      skillId,
+      number,
+      description,
+    ]);
+  } else {
+    if (!note) throw new InputError('Say why you are rejecting this version.');
+    await db.query("update versions set status = 'rejected', reviewed_by = $2, reviewed_at = now(), review_note = $3 where id = $1", [
+      version.id,
+      ctx.userId,
+      note,
+    ]);
+    await db.query('update skills set updated_at = now() where id = $1', [skillId]);
+  }
+
+  await audit(db, {
+    orgId: ctx.orgId,
+    actorUserId: ctx.userId,
+    action: decision === 'approve' ? 'version.approved' : 'version.rejected',
+    targetType: 'skill',
+    targetId: skillId,
+    source: ctx.source,
+    detail: { skill: skill.name, version: number, ...(note ? { note } : {}) },
+  });
+  return true;
+}
+
+/** The description that goes live comes from the approved version's own SKILL.md. */
+async function descriptionOf(db: Db, versionId: string): Promise<string | null> {
+  const r = await db.query<{ content: Buffer }>(
+    `select b.content from version_files f join blobs b on b.org_id = f.org_id and b.sha256 = f.sha256
+      where f.version_id = $1 and f.path = 'SKILL.md'`,
+    [versionId],
+  );
+  if (!r.rows[0]) return null;
+  const text = r.rows[0].content.toString('utf8');
+  const m = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  const line = m?.[1]?.match(/^description:\s*(.+)$/m)?.[1]?.trim();
+  if (!line || /^[>|]/.test(line)) return null; // block scalars keep the stored description
+  return line.replace(/^(['"])(.*)\1$/, '$2').slice(0, 1024);
+}
+
+/** Propose going back: a new pending version with exactly the files of an earlier approved one. */
+export async function proposeRollback(db: Db, ctx: Ctx, role: Role, skillId: string, toNumber: number): Promise<number | null> {
+  if (role === 'viewer') throw new RefusedError('Your role cannot propose changes.');
+  const skill = (
+    await db.query<{ name: string; published_version: number | null }>('select name, published_version from skills where id = $1 for update', [skillId])
+  ).rows[0];
+  if (!skill) return null;
+  const target = (await db.query<{ id: string; status: string }>('select id, status from versions where skill_id = $1 and number = $2', [skillId, toNumber]))
+    .rows[0];
+  if (!target) return null;
+  if (target.status !== 'approved') throw new RefusedError('You can only roll back to a version that was approved.');
+  if (skill.published_version === toNumber) throw new RefusedError('That version is already the published one.');
+  const open = await db.query("select 1 from versions where skill_id = $1 and status = 'pending' and rollback_of = $2", [skillId, toNumber]);
+  if (open.rowCount) throw new RefusedError('A rollback to that version is already awaiting review.');
+
+  const version = await createVersion(db, ctx, skillId, await manifestOf(db, target.id), `Roll back to version ${toNumber}`, toNumber);
+  await audit(db, {
+    orgId: ctx.orgId,
+    actorUserId: ctx.userId,
+    action: 'version.rollback_proposed',
+    targetType: 'skill',
+    targetId: skillId,
+    source: ctx.source,
+    detail: { skill: skill.name, version: version.number, back_to: toNumber },
+  });
+  return version.number;
+}
+
+export async function listReviews(db: Db) {
+  return (
+    await db.query(
+      `select s.id as skill_id, s.name, s.published_version, v.number, v.message, v.created_at, v.file_count,
+              v.author_user_id, u.display_name as author
+         from versions v
+         join skills s on s.id = v.skill_id
+         left join users u on u.id = v.author_user_id
+        where v.status = 'pending'
+        order by v.created_at`,
+    )
+  ).rows;
+}
+
+// ----------------------------------------------------------------- diff
+
+const MAX_DIFF_BYTES = 400 * 1024;
+
+export interface FileDiff {
+  path: string;
+  change: 'added' | 'removed' | 'changed';
+  note: string | null; // why there is no line-by-line view
+  hunks: { oldStart: number; newStart: number; lines: string[] }[];
+}
+
+async function versionId(db: Db, skillId: string, number: number): Promise<string | null> {
+  return (await db.query<{ id: string }>('select id from versions where skill_id = $1 and number = $2', [skillId, number])).rows[0]?.id ?? null;
+}
+
+function asText(bytes: Buffer | undefined): string | null {
+  if (!bytes) return '';
+  if (bytes.byteLength > MAX_DIFF_BYTES || bytes.subarray(0, 8000).includes(0)) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** What changed going from one version to another. `from` of 0 means "from nothing". */
+export async function diffVersions(db: Db, skillId: string, from: number, to: number) {
+  const toId = await versionId(db, skillId, to);
+  const fromId = from === 0 ? null : await versionId(db, skillId, from);
+  if (!toId || (from !== 0 && !fromId)) return null;
+
+  const before = new Map((fromId ? await manifestOf(db, fromId) : []).map((f) => [f.path, f]));
+  const after = new Map((await manifestOf(db, toId)).map((f) => [f.path, f]));
+  const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
+
+  const files: FileDiff[] = [];
+  let unchanged = 0;
+  for (const path of paths) {
+    const a = before.get(path);
+    const b = after.get(path);
+    if (a && b && a.sha256 === b.sha256) {
+      unchanged += 1;
+      continue;
+    }
+    const hashes = [a?.sha256, b?.sha256].filter((h): h is string => Boolean(h));
+    const blobs = new Map(
+      (await db.query<{ sha256: string; content: Buffer }>('select sha256, content from blobs where sha256 = any($1)', [hashes])).rows.map((r) => [
+        r.sha256,
+        r.content,
+      ]),
+    );
+    const oldText = asText(a ? blobs.get(a.sha256) : undefined);
+    const newText = asText(b ? blobs.get(b.sha256) : undefined);
+    const change = !a ? 'added' : !b ? 'removed' : 'changed';
+    if (oldText === null || newText === null) {
+      files.push({ path, change, note: 'Binary or too large to compare line by line.', hunks: [] });
+      continue;
+    }
+    const patch = structuredPatch(path, path, oldText, newText, '', '', { context: 3 });
+    files.push({
+      path,
+      change,
+      note: null,
+      hunks: patch.hunks.map((h) => ({ oldStart: h.oldStart, newStart: h.newStart, lines: h.lines })),
+    });
+  }
+  return { from, to, files, unchanged };
+}
+
+// ------------------------------------------------------------- reading
 
 export interface ExportResult {
   name: string;
@@ -123,13 +350,12 @@ export interface ExportResult {
   archive: Uint8Array;
 }
 
+/** With no version given, exports the published one: only reviewed content leaves by default. */
 export async function exportSkill(db: Db, ctx: Ctx, skillId: string, versionNumber?: number): Promise<ExportResult | null> {
   const v = await db.query<{ id: string; number: number; name: string }>(
     `select v.id, v.number, s.name
        from versions v join skills s on s.id = v.skill_id
-      where s.id = $1 and ($2::int is null or v.number = $2)
-      order by v.number desc
-      limit 1`,
+      where s.id = $1 and v.number = coalesce($2::int, s.published_version)`,
     [skillId, versionNumber ?? null],
   );
   const version = v.rows[0];
@@ -159,26 +385,22 @@ export async function exportSkill(db: Db, ctx: Ctx, skillId: string, versionNumb
 
 export async function listSkills(db: Db) {
   const r = await db.query(
-    `select s.id, s.name, s.description, s.status, s.tags, s.updated_at,
+    `select s.id, s.name, s.description, s.status, s.tags, s.updated_at, s.published_version,
             u.display_name as owner,
-            v.number as version, v.file_count, v.total_bytes,
-            (select count(*)::int from version_findings f where f.version_id = v.id) as warnings
+            (select count(*)::int from versions p where p.skill_id = s.id and p.status = 'pending') as pending,
+            (select count(*)::int from version_findings f join versions pv on pv.id = f.version_id
+              where pv.skill_id = s.id and pv.number = s.published_version) as warnings
        from skills s
        left join users u on u.id = s.owner_user_id
-       left join lateral (
-         select id, number, file_count, total_bytes from versions where skill_id = s.id order by number desc limit 1
-       ) v on true
       order by s.name`,
   );
   return r.rows;
 }
 
-// ------------------------------------------------------------ one skill
-
 export async function getSkill(db: Db, skillId: string, versionNumber?: number) {
   const skill = (
     await db.query(
-      `select s.id, s.name, s.description, s.status, s.tags, s.created_at, s.updated_at,
+      `select s.id, s.name, s.description, s.status, s.tags, s.created_at, s.updated_at, s.published_version,
               s.owner_user_id, u.display_name as owner, s.team_id, t.name as team
          from skills s
          left join users u on u.id = s.owner_user_id
@@ -191,20 +413,24 @@ export async function getSkill(db: Db, skillId: string, versionNumber?: number) 
 
   const versions = (
     await db.query<{ id: string; number: number }>(
-      `select v.id, v.number, v.message, v.created_at, v.file_count, v.total_bytes,
-              u.display_name as author,
+      `select v.id, v.number, v.message, v.created_at, v.file_count, v.total_bytes, v.status, v.rollback_of,
+              v.author_user_id, u.display_name as author,
+              r.display_name as reviewer, v.reviewed_at, v.review_note,
               (select count(*)::int from version_findings f where f.version_id = v.id) as warnings
-         from versions v left join users u on u.id = v.author_user_id
+         from versions v
+         left join users u on u.id = v.author_user_id
+         left join users r on r.id = v.reviewed_by
         where v.skill_id = $1
         order by v.number desc`,
       [skillId],
     )
   ).rows;
 
-  const shown = versionNumber === undefined ? versions[0] : versions.find((v) => v.number === versionNumber);
+  const wanted = versionNumber ?? (skill.published_version as number | null) ?? versions[0]?.number;
+  const shown = versions.find((v) => v.number === wanted);
   if (!shown) return null;
 
-  const files = (await db.query('select path, size, sha256 from version_files where version_id = $1 order by path', [shown.id])).rows;
+  const files = await manifestOf(db, shown.id);
   const findings = (
     await db.query('select path, line, rule, message from version_findings where version_id = $1 order by path, line', [shown.id])
   ).rows;
@@ -245,7 +471,7 @@ export async function getFile(db: Db, skillId: string, versionNumber: number, pa
   return { path, size: row.size, binary: text === null, text, truncated: text !== null && bytes.byteLength > MAX_TEXT_VIEW };
 }
 
-export class InputError extends Error {}
+// ------------------------------------------------------------- settings
 
 export interface SkillPatch {
   status?: unknown;
@@ -253,8 +479,6 @@ export interface SkillPatch {
   ownerUserId?: unknown;
   teamId?: unknown;
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function cleanTags(input: unknown): string[] {
   if (!Array.isArray(input)) throw new InputError('Tags must be a list.');

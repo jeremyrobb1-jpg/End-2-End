@@ -2,8 +2,9 @@ import { type ReactNode, useState } from 'react';
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Setup, SignIn } from './Auth';
 import { Library } from './Library';
+import { People, Reviews } from './People';
 import { SkillPage } from './SkillPage';
-import { type AuditEvent, type AuthState, type Health, type Loaded, type Me, type Member, type Team, formatWhen, postJson, useJson } from './api';
+import { type AuditEvent, type AuthState, type Health, type Loaded, type Me, type Review, formatWhen, postJson, useJson } from './api';
 
 const ROLE_LABEL: Record<string, string> = {
   admin: 'Admin',
@@ -22,6 +23,12 @@ const ACTION_LABEL: Record<string, string> = {
   'skill.version_created': 'New version imported',
   'skill.exported': 'Skill exported',
   'skill.updated': 'Skill settings changed',
+  'version.approved': 'Version approved and published',
+  'version.rejected': 'Version rejected',
+  'version.rollback_proposed': 'Rollback proposed',
+  'member.role_changed': 'Member role changed',
+  'member.removed': 'Member removed',
+  'org.review_rule_changed': 'Review rule changed',
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -49,66 +56,6 @@ function PageHead({ title, children }: { title: string; children?: ReactNode }) 
       <h1>{title}</h1>
       {children ? <p>{children}</p> : null}
     </header>
-  );
-}
-
-function People() {
-  const members = useJson<{ members: Member[] }>('/api/members');
-  const teams = useJson<{ teams: Team[] }>('/api/teams');
-  return (
-    <>
-      <PageHead title="People">Who can see and change skills in this organization.</PageHead>
-      <section className="section" aria-labelledby="members-h">
-        <h2 id="members-h">Members</h2>
-        <Gate result={members}>
-          {({ members }) => (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Email</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Added</th>
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((m) => (
-                  <tr key={m.id}>
-                    <td>{m.display_name}</td>
-                    <td className="mono">{m.email}</td>
-                    <td>{ROLE_LABEL[m.role] ?? m.role}</td>
-                    <td className="muted">{formatWhen(m.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Gate>
-      </section>
-      <section className="section" aria-labelledby="teams-h">
-        <h2 id="teams-h">Teams</h2>
-        <Gate result={teams}>
-          {({ teams }) => (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">Team</th>
-                  <th scope="col">Created</th>
-                </tr>
-              </thead>
-              <tbody>
-                {teams.map((t) => (
-                  <tr key={t.id}>
-                    <td>{t.name}</td>
-                    <td className="muted">{formatWhen(t.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Gate>
-      </section>
-    </>
   );
 }
 
@@ -228,8 +175,11 @@ function NotFound() {
 }
 
 function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const inLibrary = pathname === '/' || pathname.startsWith('/skills/');
+  // Re-count on every navigation so the number drops as soon as a review is done.
+  const reviews = useJson<{ reviews: Review[] }>(`/api/reviews?at=${encodeURIComponent(pathname + search)}`);
+  const waiting = reviews.state === 'ready' ? reviews.data.reviews.length : 0;
   async function signOut() {
     await postJson('/api/auth/logout', {}).catch(() => {});
     onSignedOut();
@@ -245,6 +195,10 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
             <Link to="/" aria-current={inLibrary ? 'page' : undefined}>
               Library
             </Link>
+            <NavLink to="/reviews">
+              Reviews
+              {waiting > 0 ? <span className="count-badge">{waiting}</span> : null}
+            </NavLink>
             <NavLink to="/people">People</NavLink>
             <NavLink to="/activity">Activity</NavLink>
             <NavLink to="/status">Status</NavLink>
@@ -264,7 +218,8 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
         <Routes>
           <Route path="/" element={<Library />} />
           <Route path="/skills/:id" element={<SkillPage />} />
-          <Route path="/people" element={<People />} />
+          <Route path="/reviews" element={<Reviews />} />
+          <Route path="/people" element={<People me={me} />} />
           <Route path="/activity" element={<Activity />} />
           <Route path="/status" element={<Status />} />
           <Route path="*" element={<NotFound />} />
