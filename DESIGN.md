@@ -22,7 +22,7 @@ Green and red carry meaning (diffs, status) and are never decoration. No gradien
 
 - Interface: IBM Plex Sans, 400 / 500 / 600.
 - Code, file paths, ids, diffs, SKILL.md source: IBM Plex Mono.
-- Scale: 13 (meta) / 14 (tables) / 15 (body) / 20 (section) / 28 (page title). Nothing smaller than 13.
+- Scale: 13 (meta) / 14 (tables) / 15 (body) / 20 (section) / 28 (page title). Nothing smaller than 13. The public homepage headline alone is 40, with a 17 lead under it.
 
 ## Layout
 

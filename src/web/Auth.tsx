@@ -5,12 +5,21 @@ import { postJson } from './api';
 function Shell({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
   return (
     <main className="auth">
-      <p className="wordmark auth-mark">end2end</p>
+      <p className="auth-mark">
+        <Link to="/" className="wordmark">
+          end2end
+        </Link>
+      </p>
       <h1>{title}</h1>
       <p className="auth-lead">{lead}</p>
       {children}
       <p className="auth-more">
         New here? <Link to="/how-it-works">See how it works</Link>
+      </p>
+      <p className="auth-more">
+        <Link to="/privacy">Privacy</Link>
+        <span aria-hidden="true"> · </span>
+        <Link to="/terms">Terms</Link>
       </p>
     </main>
   );

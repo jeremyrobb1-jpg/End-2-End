@@ -58,6 +58,12 @@ Known limit, to fix before go-live: the app connects as the role that owns the t
 
 Every org-owned table must have an `org_id` column, `enable` and `force` row level security, and the same policy as `teams`. `tests/isolation.test.ts` fails if any table is left unprotected.
 
+## Public pages
+
+Three pages need no account and ask the server for nothing: the homepage (`/`, shown to anyone not signed in), `/privacy` and `/terms`, all in `src/web/Public.tsx` and `src/web/Legal.tsx`. Sign-in is at `/signin`. A brand-new install with no organization still opens on setup.
+
+The privacy policy and terms describe what this code does. Change them when the code changes what is stored or sent. Facts about who runs the site (legal name, contact address, governing law, the date shown) live in `src/web/site.ts`; a value left empty there is left out of the pages.
+
 ## The local runner
 
 Rules the runner holds itself to, each covered in `tests/runner.test.ts`:

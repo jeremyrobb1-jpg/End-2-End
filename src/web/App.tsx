@@ -6,8 +6,10 @@ import { AgentPage, Agents } from './Agents';
 import { Assistants, ConnectApproval } from './Assistants';
 import { Setup, SignIn } from './Auth';
 import { HowItWorks } from './HowItWorks';
+import { Privacy, Terms } from './Legal';
 import { Library } from './Library';
 import { People, Reviews } from './People';
+import { Home } from './Public';
 import { Runs } from './Runs';
 import { SkillPage } from './SkillPage';
 import { Vendors } from './Vendors';
@@ -189,6 +191,8 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           <Route path="/account" element={<Account me={me} />} />
           <Route path="/people" element={<People me={me} />} />
           <Route path="/status" element={<Status />} />
+          {/* Someone who signs in from the homepage lands on the sign-in address; send them to their library. */}
+          <Route path="/signin" element={<Navigate to="/" replace />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
@@ -196,6 +200,10 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
         <Link to="/how-it-works">See how it works</Link>
         <span aria-hidden="true"> · </span>
         <Link to="/status">System status</Link>
+        <span aria-hidden="true"> · </span>
+        <Link to="/privacy">Privacy</Link>
+        <span aria-hidden="true"> · </span>
+        <Link to="/terms">Terms</Link>
       </footer>
     </>
   );
@@ -211,6 +219,10 @@ function Main() {
   const [attempt, setAttempt] = useState(0);
   const auth = useJson<AuthState>(`/api/auth/state?r=${attempt}`);
   const recheck = () => setAttempt((n) => n + 1);
+  const atFront = useLocation().pathname === '/';
+  // The front door shows nothing for the instant it takes to learn whether this visitor is signed in,
+  // so a signed-in person never sees the public homepage flash by.
+  if (atFront && auth.state === 'loading') return null;
   return (
     <Gate result={auth}>
       {(state) =>
@@ -220,6 +232,8 @@ function Main() {
           <SignedIn onSignedOut={recheck} />
         ) : state.setupNeeded ? (
           <Setup onDone={recheck} />
+        ) : atFront ? (
+          <Home />
         ) : (
           <SignIn onDone={recheck} />
         )
@@ -232,8 +246,10 @@ export function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* The walkthrough is public: it needs no account and asks the server for nothing. */}
+        {/* These pages are public: they need no account and ask the server for nothing. */}
         <Route path="/how-it-works" element={<HowItWorks />} />
+        <Route path="/privacy" element={<Privacy />} />
+        <Route path="/terms" element={<Terms />} />
         <Route path="*" element={<Main />} />
       </Routes>
     </BrowserRouter>

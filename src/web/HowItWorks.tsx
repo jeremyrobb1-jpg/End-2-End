@@ -676,7 +676,7 @@ export function HowItWorks() {
             end2end
           </Link>
           <span />
-          <Link to="/" className="button secondary small hiw-signin">
+          <Link to="/signin" className="button secondary small hiw-signin">
             Sign in
           </Link>
         </div>
@@ -734,7 +734,7 @@ export function HowItWorks() {
             <h2>That is the whole loop</h2>
             <p>One approved version of every skill. Runs stay on your computers. end2end keeps the proof.</p>
             <p>
-              <Link to="/" className="button">
+              <Link to="/signin" className="button">
                 Sign in to end2end
               </Link>
             </p>
