@@ -419,6 +419,15 @@ function Versions({ detail, onCompare, onDone }: { detail: SkillDetail; onCompar
         </tbody>
       </table>
       <p className="hint center">Rolling back creates a new version with the old files. It goes through review like any other change.</p>
+      {detail.skill.published_version ? (
+        <p className="section-lead live-link">
+          <a href={`/api/skills/${detail.skill.id}/export?format=live`} download>
+            Download the live link (.skill)
+          </a>
+          . Install it once in Claude or ChatGPT in place of the skill itself. It holds no instructions: each time, the assistant fetches the current
+          published version from end2end through the connector, so an update here reaches everyone without a new upload.
+        </p>
+      ) : null}
       <p className="center export-line">
         <a href={`/api/skills/${detail.skill.id}/trail`} download>
           Download the review trail as CSV

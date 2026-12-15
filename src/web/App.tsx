@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react';
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Account, FirstPassword, OrgSwitcher } from './Account';
 import { Activity } from './Activity';
+import { AgentPage, Agents } from './Agents';
 import { Assistants, ConnectApproval } from './Assistants';
 import { Setup, SignIn } from './Auth';
 import { HowItWorks } from './HowItWorks';
@@ -151,6 +152,7 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
               Reviews
               {waiting > 0 ? <span className="count-badge">{waiting}</span> : null}
             </NavLink>
+            <NavLink to="/agents">Agents</NavLink>
             <NavLink to="/runs">Runs</NavLink>
             <NavLink to="/people">People</NavLink>
             <NavLink to="/admin">Admin settings</NavLink>
@@ -173,6 +175,8 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           <Route path="/" element={<Library />} />
           <Route path="/skills/:id" element={<SkillPage />} />
           <Route path="/reviews" element={<Reviews />} />
+          <Route path="/agents" element={<Agents />} />
+          <Route path="/agents/:id" element={<AgentPage />} />
           <Route path="/runs" element={<Runs />} />
           <Route path="/admin" element={<Navigate to="/admin/assistants" replace />} />
           <Route path="/admin/assistants" element={<Admin><Assistants me={me} /></Admin>} />

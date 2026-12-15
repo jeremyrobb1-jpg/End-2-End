@@ -1,10 +1,11 @@
+import { addTask, chat, createAgent, deleteAgent, deleteTask, getAgent, listAgents, runTaskNow, standupNow, updateAgent, updateTask } from './agents.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
-import { ImportError, MAX_ARCHIVE_BYTES, readArchive, readSkillMeta } from './archive.js';
+import { ImportError, MAX_ARCHIVE_BYTES, readArchive, readSkillMeta, writeArchive } from './archive.js';
 import {
   AuthError,
   SESSION_MAX_AGE_SECONDS,
@@ -54,7 +55,7 @@ import { inBackground } from './background.js';
 import { listRuns } from './runner.js';
 import { secretsAvailable } from './secrets.js';
 import { VENDORS, isVendor } from './vendors.js';
-import { isolationStatus, pool, withTenant } from './db.js';
+import { isolationStatus, pool, withTenant, audit } from './db.js';
 import { scanFiles } from './scan.js';
 import { answerRequest, endConnection, getPendingRequest, listConnections } from './oauth.js';
 import {
@@ -106,6 +107,27 @@ function clientIp(c: Context): string {
 const AUTH_STATUS = { setup_closed: 409, invalid_input: 400, bad_credentials: 401, rate_limited: 429, not_a_member: 403 } as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The SKILL.md of a live link: the real name and description, so the assistant knows when to use it, and no instructions of its own. */
+export function liveLink(name: string, description: string, address: string): string {
+  return `---
+name: ${name}
+description: ${JSON.stringify(description.replace(/\s+/g, ' ').trim())}
+---
+
+# ${name} (kept in end2end)
+
+The instructions for this skill live in end2end, this organization's skill library, so that everyone always uses the current approved version. This file is only a pointer. It holds no instructions of its own.
+
+Every time this skill applies:
+
+1. Call the end2end connector's \`get_skill\` tool with the name \`${name}\` and read the SKILL.md it returns.
+2. Follow those instructions exactly. When they mention another file of the skill (a reference, a script, an asset), fetch it with the connector's \`read_file\` tool before using it. To run a script, save the fetched text to a file first.
+3. Tell the person which version you used. \`get_skill\` reports it.
+
+If the end2end connector is not available in this conversation, say so and stop. Ask the person to connect end2end (connector address: ${address}). Do not work from memory or from an older copy of this skill.
+`;
+}
 
 export function createApp() {
   const app = new Hono<Env>();
@@ -633,6 +655,21 @@ export function createApp() {
     const versionParam = c.req.query('version');
     const version = versionParam ? Number(versionParam) : undefined;
     if (version !== undefined && (!Number.isInteger(version) || version < 1)) return c.json({ error: 'not found' }, 404);
+    if (c.req.query('format') === 'live') {
+      // A pointer, not a copy: installed once in a chat app, it makes the assistant fetch the current
+      // approved version from end2end every time, so an update here reaches everyone without a re-upload.
+      const skill = await withTenant(userId, orgId, async (db) => {
+        const row = (await db.query<{ name: string; description: string; published_version: number | null }>('select name, description, published_version from skills where id = $1', [id])).rows[0];
+        if (row?.published_version) await audit(db, { orgId, actorUserId: userId, action: 'skill.exported', targetType: 'skill', targetId: id, source: 'web', detail: { skill: row.name, kind: 'live link' } });
+        return row;
+      });
+      if (!skill?.published_version) return c.json({ error: 'No published version of this skill exists yet.' }, 404);
+      const address = `${process.env.PUBLIC_URL ?? process.env.RENDER_EXTERNAL_URL ?? new URL(c.req.url).origin}/mcp`;
+      return c.body(writeArchive(skill.name, [{ path: 'SKILL.md', content: new TextEncoder().encode(liveLink(skill.name, skill.description, address)) }]) as Uint8Array<ArrayBuffer>, 200, {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${skill.name}-live.skill"`,
+      });
+    }
     const ext = c.req.query('format') === 'skill' ? 'skill' : 'zip';
 
     const out = await withTenant(userId, orgId, (db) => exportSkill(db, { orgId, userId, source: 'web' }, id, version));
@@ -641,6 +678,75 @@ export function createApp() {
       'Content-Type': 'application/zip',
       'Content-Disposition': `attachment; filename="${out.name}-v${out.version}.${ext}"`,
     });
+  });
+
+
+  // ---- agents
+
+  app.get('/api/agents', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json(await withTenant(userId, orgId, (db, role) => listAgents(db, role)));
+  });
+
+  app.post('/api/agents', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    return c.json({ id: await createAgent(c.get('session'), body) }, 201);
+  });
+
+  app.get('/api/agents/:id', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    const found = UUID.test(id) ? await withTenant(userId, orgId, (db, role) => getAgent(db, role, id)) : null;
+    return found ? c.json(found) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.patch('/api/agents/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    return UUID.test(id) && (await updateAgent(c.get('session'), id, body)) ? c.json({ ok: true }) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.delete('/api/agents/:id', async (c) => {
+    const id = c.req.param('id');
+    return UUID.test(id) && (await deleteAgent(c.get('session'), id)) ? c.json({ ok: true }) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.post('/api/agents/:id/tasks', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const made = UUID.test(id) ? await addTask(c.get('session'), id, body) : null;
+    return made ? c.json({ id: made }, 201) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.post('/api/agents/:id/chat', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const answer = UUID.test(id) ? await chat(c.get('session'), id, body.text) : null;
+    return answer ? c.json(answer) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.post('/api/agents/:id/standup', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const written = UUID.test(id) ? await standupNow(c.get('session'), id, body.period) : null;
+    return written === null ? c.json({ error: 'not found' }, 404) : c.json({ written });
+  });
+
+  app.patch('/api/agent-tasks/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    return UUID.test(id) && (await updateTask(c.get('session'), id, body)) ? c.json({ ok: true }) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.delete('/api/agent-tasks/:id', async (c) => {
+    const id = c.req.param('id');
+    return UUID.test(id) && (await deleteTask(c.get('session'), id)) ? c.json({ ok: true }) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.post('/api/agent-tasks/:id/run', async (c) => {
+    const id = c.req.param('id');
+    const started = UUID.test(id) ? await runTaskNow(c.get('session'), id) : null;
+    return started === null ? c.json({ error: 'not found' }, 404) : c.json({ started });
   });
 
   app.all('/api/*', (c) => c.json({ error: 'not found' }, 404));

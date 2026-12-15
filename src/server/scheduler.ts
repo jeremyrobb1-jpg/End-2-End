@@ -1,6 +1,7 @@
 // The background checker: every few hours, for every organization with a
 // vendor account, look for drift and for newly released models. Runs inside
 // the web service, which is why that service must be always-on.
+import { agentTick } from './agents.js';
 import { checkDrift, orgsWithVendors } from './deploy.js';
 import { checkForNewModels } from './evals.js';
 
@@ -31,4 +32,6 @@ export async function runChecksOnce(): Promise<void> {
 export function startScheduler(): void {
   setTimeout(() => void runChecksOnce(), FIRST_MS).unref();
   setInterval(() => void runChecksOnce(), EVERY_MS).unref();
+  // Agents: once a minute, run the tasks that are due and write the standups that have come due.
+  setInterval(() => void agentTick(), 60 * 1000).unref();
 }
