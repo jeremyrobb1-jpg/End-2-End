@@ -9,6 +9,7 @@ export interface Me {
 export interface AuthState {
   signedIn: boolean;
   setupNeeded: boolean;
+  mustChangePassword: boolean;
 }
 
 export interface Skill {
@@ -19,6 +20,8 @@ export interface Skill {
   tags: string[];
   updated_at: string;
   owner: string | null;
+  team_id: string | null;
+  team: string | null;
   published_version: number | null;
   pending: number;
   warnings: number;
@@ -87,6 +90,7 @@ export interface SkillDetail {
   shownVersion: number;
   files: { path: string; size: number; sha256: string }[];
   findings: Finding[];
+  connections: CatalogConnection[];
   canEdit: boolean;
   canPropose: boolean;
   canReview: boolean;
@@ -119,12 +123,24 @@ export interface Member {
   email: string;
   role: string;
   created_at: string;
+  team_ids: string[];
+  owned_skills: number;
 }
 
 export interface Team {
   id: string;
   name: string;
   created_at: string;
+  member_ids: string[];
+  skills: number;
+}
+
+export interface CatalogConnection {
+  id: string;
+  name: string;
+  address: string;
+  notes: string;
+  skills?: number;
 }
 
 export interface AuditEvent {
@@ -188,6 +204,7 @@ async function sendJson(method: string, url: string, body: unknown): Promise<voi
 export const postJson = (url: string, body: unknown) => sendJson('POST', url, body);
 export const patchJson = (url: string, body: unknown) => sendJson('PATCH', url, body);
 export const deleteJson = (url: string) => sendJson('DELETE', url, {});
+export const putJson = (url: string, body: unknown) => sendJson('PUT', url, body);
 
 export async function importArchive(archive: Uint8Array, acknowledge: boolean): Promise<ImportOutcome> {
   const res = await fetch(`/api/skills/import${acknowledge ? '?acknowledge=1' : ''}`, {

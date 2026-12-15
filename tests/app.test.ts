@@ -31,6 +31,13 @@ const send = (who: string, method: string, path: string, body?: unknown) =>
 const get = (who: string, path: string) => send(who, 'GET', path);
 const authed = (path: string) => get(cookie, path);
 const signIn = async (email: string, password: string) => sessionCookie(await send('', 'POST', '/api/auth/login', { email, password }));
+/** A new member's first sign-in: they must replace the starting password before anything else works. */
+const firstSignIn = async (email: string, startingPassword: string) => {
+  const who = await signIn(email, startingPassword);
+  const res = await send(who, 'POST', '/api/auth/password', { current: startingPassword, next: pw() });
+  assert.equal(res.status, 200);
+  return who;
+};
 
 const SKILL_MD = `---\nname: month-end-close\ndescription: Runs the month-end close checklist.\n---\n\n# Month-end close\n\nSteps go here.\n`;
 const binary = randomBytes(4096);
@@ -57,7 +64,7 @@ before(() => resetThrottleForTests());
 
 test('before setup, the app reports setup is needed and the API is closed', async () => {
   const state = await (await app.request('/api/auth/state')).json();
-  assert.deepEqual(state, { signedIn: false, setupNeeded: true });
+  assert.deepEqual(state, { signedIn: false, setupNeeded: true, mustChangePassword: false });
   assert.equal((await app.request('/api/skills')).status, 401);
   assert.equal((await app.request('/api/me')).status, 401);
 });
@@ -126,8 +133,8 @@ test('an admin adds members, who can then sign in with their own role', async ()
   assert.equal((await send(cookie, 'POST', '/api/members', { name: 'Rae Reviewer', email: 'rae@acme.test', role: 'maintainer', password: reviewerPw })).status, 201);
   const v = await send(cookie, 'POST', '/api/members', { name: 'Vic Viewer', email: 'vic@acme.test', role: 'viewer', password: viewerPw });
   viewerId = (await v.json()).id;
-  reviewer = await signIn('rae@acme.test', reviewerPw);
-  viewer = await signIn('vic@acme.test', viewerPw);
+  reviewer = await firstSignIn('rae@acme.test', reviewerPw);
+  viewer = await firstSignIn('vic@acme.test', viewerPw);
   assert.equal((await (await get(reviewer, '/api/me')).json()).role, 'maintainer');
   assert.equal((await (await get(viewer, '/api/me')).json()).role, 'viewer');
 
@@ -404,7 +411,7 @@ test('a viewer can read a skill but cannot import or change it', async () => {
 test('a removed member is signed out at once and cannot sign back in', async () => {
   const goneSoonPw = pw();
   const id = (await (await send(cookie, 'POST', '/api/members', { name: 'Temp', email: 'temp@acme.test', role: 'contributor', password: goneSoonPw })).json()).id;
-  const temp = await signIn('temp@acme.test', goneSoonPw);
+  const temp = await firstSignIn('temp@acme.test', goneSoonPw);
   assert.equal((await get(temp, '/api/me')).status, 200);
   assert.equal((await send(cookie, 'PATCH', `/api/members/${id}`, { role: 'maintainer' })).status, 200);
   assert.equal((await (await get(temp, '/api/me')).json()).role, 'maintainer');

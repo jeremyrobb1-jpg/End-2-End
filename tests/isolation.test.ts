@@ -118,6 +118,24 @@ test('a user with no org entered sees only their own profile and org list', asyn
   });
 });
 
+test('a person in two orgs sees only the org they have entered', async () => {
+  await withSystem((db) => db.query("insert into memberships (org_id, user_id, role) values ($1, $2, 'viewer')", [f.orgB, f.alice]));
+  await withTenant(f.alice, f.orgA, async (db) => {
+    assert.deepEqual((await db.query('select org_id from memberships')).rows.map((r) => r.org_id), [f.orgA]);
+    assert.deepEqual((await db.query('select slug from orgs')).rows.map((r) => r.slug), ['org-a']);
+    assert.deepEqual((await db.query('select name from teams')).rows.map((r) => r.name), ['A team']);
+  });
+  await withTenant(f.alice, f.orgB, async (db, role) => {
+    assert.equal(role, 'viewer');
+    assert.deepEqual((await db.query('select name from teams')).rows.map((r) => r.name), ['B team']);
+    assert.equal((await db.query('select 1 from memberships')).rowCount, 2); // Alice and Bob, org B only
+  });
+  await withUser(f.alice, async (db) => {
+    assert.deepEqual((await db.query('select slug from orgs order by slug')).rows.map((r) => r.slug), ['org-a', 'org-b']);
+  });
+  await withSystem((db) => db.query('delete from memberships where org_id = $1 and user_id = $2', [f.orgB, f.alice]));
+});
+
 test('system mode does not open tenant tables', async () => {
   await withSystem(async (db) => {
     assert.equal((await db.query('select 1 from teams')).rowCount, 0);

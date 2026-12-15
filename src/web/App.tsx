@@ -1,47 +1,19 @@
 import { type ReactNode, useState } from 'react';
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { Account, FirstPassword, OrgSwitcher } from './Account';
+import { Activity } from './Activity';
 import { Assistants, ConnectApproval } from './Assistants';
 import { Setup, SignIn } from './Auth';
 import { Library } from './Library';
 import { People, Reviews } from './People';
 import { SkillPage } from './SkillPage';
-import { type AuditEvent, type AuthState, type Health, type Loaded, type Me, type Review, formatWhen, postJson, useJson } from './api';
+import { type AuthState, type Health, type Loaded, type Me, type Review, postJson, useJson } from './api';
 
 const ROLE_LABEL: Record<string, string> = {
   admin: 'Admin',
   maintainer: 'Maintainer',
   contributor: 'Contributor',
   viewer: 'Viewer',
-};
-
-const ACTION_LABEL: Record<string, string> = {
-  'org.created': 'Organization created',
-  'member.added': 'Member added',
-  'team.created': 'Team created',
-  'auth.setup_completed': 'Admin account created',
-  'auth.signed_in': 'Signed in',
-  'skill.imported': 'Skill imported',
-  'skill.version_created': 'New version imported',
-  'skill.exported': 'Skill exported',
-  'skill.updated': 'Skill settings changed',
-  'version.approved': 'Version approved and published',
-  'version.rejected': 'Version rejected',
-  'version.rollback_proposed': 'Rollback proposed',
-  'member.role_changed': 'Member role changed',
-  'member.removed': 'Member removed',
-  'org.review_rule_changed': 'Review rule changed',
-  'version.proposed': 'Change proposed',
-  'skill.read': 'Skill read',
-  'skill.file_read': 'File read',
-  'assistant.connected': 'Assistant connected',
-  'assistant.disconnected': 'Assistant disconnected',
-};
-
-const SOURCE_LABEL: Record<string, string> = {
-  web: 'Web app',
-  mcp: 'Assistant (MCP)',
-  api: 'API',
-  system: 'System',
 };
 
 function Gate<T>({ result, children }: { result: Loaded<T>; children: (data: T) => ReactNode }) {
@@ -63,53 +35,6 @@ function PageHead({ title, children }: { title: string; children?: ReactNode }) 
       {children ? <p>{children}</p> : null}
     </header>
   );
-}
-
-function Activity() {
-  const events = useJson<{ events: AuditEvent[] }>('/api/activity');
-  return (
-    <>
-      <PageHead title="Activity">An append-only record of every change. Entries cannot be edited or deleted.</PageHead>
-      <Gate result={events}>
-        {({ events }) =>
-          events.length === 0 ? (
-            <div className="empty">
-              <h2>No activity yet</h2>
-              <p>Changes to skills, people and settings will appear here as they happen.</p>
-            </div>
-          ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">When</th>
-                  <th scope="col">What happened</th>
-                  <th scope="col">Detail</th>
-                  <th scope="col">Who</th>
-                  <th scope="col">Through</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((e) => (
-                  <tr key={e.id}>
-                    <td className="muted">{formatWhen(e.created_at)}</td>
-                    <td>{ACTION_LABEL[e.action] ?? <span className="mono">{e.action}</span>}</td>
-                    <td className="mono">{describeDetail(e)}</td>
-                    <td>{e.actor ?? <span className="muted">System</span>}</td>
-                    <td>{SOURCE_LABEL[e.source] ?? e.source}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )
-        }
-      </Gate>
-    </>
-  );
-}
-
-function describeDetail(e: AuditEvent): string {
-  const parts = Object.entries(e.detail).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${String(v)}`);
-  return parts.length ? parts.join(', ') : '';
 }
 
 function Status() {
@@ -212,8 +137,10 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           </nav>
           <div className="whoami">
             <div>
-              <strong>{me.org.name}</strong>
-              {me.user.display_name}, {ROLE_LABEL[me.role] ?? me.role}
+              <OrgSwitcher me={me} />
+              <Link to="/account" className="who">
+                {me.user.display_name}, {ROLE_LABEL[me.role] ?? me.role}
+              </Link>
             </div>
             <button type="button" className="button secondary small" onClick={() => void signOut()}>
               Sign out
@@ -226,9 +153,10 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           <Route path="/" element={<Library />} />
           <Route path="/skills/:id" element={<SkillPage />} />
           <Route path="/reviews" element={<Reviews />} />
-          <Route path="/assistants" element={<Assistants />} />
+          <Route path="/assistants" element={<Assistants me={me} />} />
+          <Route path="/account" element={<Account me={me} />} />
           <Route path="/people" element={<People me={me} />} />
-          <Route path="/activity" element={<Activity />} />
+          <Route path="/activity" element={<Activity me={me} />} />
           <Route path="/status" element={<Status />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
@@ -251,7 +179,9 @@ export function App() {
     <BrowserRouter>
       <Gate result={auth}>
         {(state) =>
-          state.signedIn ? (
+          state.signedIn && state.mustChangePassword ? (
+            <FirstPassword onDone={recheck} />
+          ) : state.signedIn ? (
             <SignedIn onSignedOut={recheck} />
           ) : state.setupNeeded ? (
             <Setup onDone={recheck} />

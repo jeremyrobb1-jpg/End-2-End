@@ -111,6 +111,7 @@ test('setup: an org with an admin, a viewer, and one published skill', async () 
   admin = cookieOf(await api('', 'POST', '/api/auth/setup', { orgName: 'Acme', name: 'Ada Admin', email: 'ada@acme.test', password: adminPw }));
   await api(admin, 'POST', '/api/members', { name: 'Vic Viewer', email: 'vic@acme.test', role: 'viewer', password: viewerPw });
   viewer = cookieOf(await api('', 'POST', '/api/auth/login', { email: 'vic@acme.test', password: viewerPw }));
+  assert.equal((await api(viewer, 'POST', '/api/auth/password', { current: viewerPw, next: pw() })).status, 200);
   await api(admin, 'PATCH', '/api/org', { requireSecondApprover: false });
   const zip = zipSync({ 'SKILL.md': strToU8(SKILL_MD), 'scripts/close.py': strToU8('print("closing")\n'), 'assets/logo.bin': new Uint8Array([0, 1, 2, 3]) });
   const imported = await (await fetch(base + '/api/skills/import', { method: 'POST', headers: { cookie: admin, 'content-type': 'application/zip' }, body: zip })).json();

@@ -5,11 +5,44 @@ import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { ImportError, MAX_ARCHIVE_BYTES, readArchive, readSkillMeta } from './archive.js';
-import { AuthError, SESSION_MAX_AGE_SECONDS, type Session, endSession, login, resolveSession, setup, setupNeeded } from './auth.js';
+import {
+  AuthError,
+  SESSION_MAX_AGE_SECONDS,
+  type Session,
+  changePassword,
+  createOrg,
+  endSession,
+  listOrgs,
+  login,
+  resolveSession,
+  setup,
+  setupNeeded,
+  switchOrg,
+} from './auth.js';
+import {
+  connectionsForSkill,
+  createConnection,
+  deleteConnection,
+  listConnectionsCatalog,
+  setSkillConnections,
+  updateConnection,
+} from './connections.js';
+import { activityCsv, listActivity, readFilter, reviewTrailCsv } from './reports.js';
 import { isolationStatus, pool, withTenant } from './db.js';
 import { scanFiles } from './scan.js';
 import { answerRequest, endConnection, getPendingRequest, listConnections } from './oauth.js';
-import { addMember, changeRole, getOrgSettings, removeMember, setRequireSecondApprover } from './members.js';
+import {
+  addMember,
+  changeRole,
+  createTeam,
+  deleteTeam,
+  getOrgSettings,
+  listMembers,
+  listTeams,
+  removeMember,
+  setRequireSecondApprover,
+  updateTeam,
+} from './members.js';
 import {
   InputError,
   RefusedError,
@@ -44,7 +77,7 @@ function clientIp(c: Context): string {
   return c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
 }
 
-const AUTH_STATUS = { setup_closed: 409, invalid_input: 400, bad_credentials: 401, rate_limited: 429 } as const;
+const AUTH_STATUS = { setup_closed: 409, invalid_input: 400, bad_credentials: 401, rate_limited: 429, not_a_member: 403 } as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -87,7 +120,11 @@ export function createApp() {
 
   app.get('/api/auth/state', async (c) => {
     const session = await resolveSession(getCookie(c, COOKIE));
-    return c.json({ signedIn: session !== null, setupNeeded: session ? false : await setupNeeded() });
+    return c.json({
+      signedIn: session !== null,
+      setupNeeded: session ? false : await setupNeeded(),
+      mustChangePassword: session?.mustChange === true,
+    });
   });
 
   app.post('/api/auth/setup', async (c) => {
@@ -113,7 +150,34 @@ export function createApp() {
     const session = await resolveSession(getCookie(c, COOKIE));
     if (!session) return c.json({ error: 'Sign in to continue.' }, 401);
     c.set('session', session);
+    // On a starting password, the only thing a person can do is replace it.
+    if (session.mustChange && c.req.path !== '/api/auth/password' && c.req.path !== '/api/me') {
+      return c.json({ error: 'Choose your own password before continuing.', code: 'password_change_required' }, 403);
+    }
     await next();
+  });
+
+  app.post('/api/auth/password', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    await changePassword(c.get('session'), getCookie(c, COOKIE), body.current, body.next);
+    return c.json({ ok: true });
+  });
+
+  // ------------------------------------------------------ organizations
+
+  app.get('/api/orgs', async (c) => c.json({ orgs: await listOrgs(c.get('session').userId), current: c.get('session').orgId }));
+
+  app.post('/api/orgs', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const id = await createOrg(c.get('session'), getCookie(c, COOKIE), body.name);
+    return c.json({ id }, 201);
+  });
+
+  app.post('/api/orgs/switch', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (typeof body.orgId !== 'string' || !UUID.test(body.orgId)) return c.json({ error: 'Choose an organization.' }, 400);
+    await switchOrg(c.get('session'), getCookie(c, COOKIE), body.orgId);
+    return c.json({ ok: true });
   });
 
   app.get('/api/me', async (c) => {
@@ -128,30 +192,44 @@ export function createApp() {
 
   app.get('/api/members', async (c) => {
     const { userId, orgId } = c.get('session');
-    const rows = await withTenant(userId, orgId, async (db) => {
-      const r = await db.query(
-        `select u.id, u.display_name, u.email, m.role, m.created_at
-           from memberships m join users u on u.id = m.user_id
-          order by u.display_name`,
-      );
-      return r.rows;
-    });
-    return c.json({ members: rows });
+    return c.json({ members: await withTenant(userId, orgId, (db) => listMembers(db)) });
   });
 
   app.get('/api/teams', async (c) => {
     const { userId, orgId } = c.get('session');
-    const rows = await withTenant(userId, orgId, async (db) => {
-      const r = await db.query('select id, name, created_at from teams order by name');
-      return r.rows;
-    });
-    return c.json({ teams: rows });
+    return c.json({ teams: await withTenant(userId, orgId, (db) => listTeams(db)) });
+  });
+
+  app.post('/api/teams', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    return c.json({ id: await createTeam(c.get('session'), body.name) }, 201);
+  });
+
+  app.patch('/api/teams/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!UUID.test(id) || !(await updateTeam(c.get('session'), id, { name: body.name, memberIds: body.memberIds }))) {
+      return c.json({ error: 'not found' }, 404);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/teams/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!UUID.test(id) || !(await deleteTeam(c.get('session'), id))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
   });
 
   app.post('/api/members', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-    const id = await addMember(c.get('session'), { name: body.name, email: body.email, role: body.role, password: body.password });
-    return c.json({ id }, 201);
+    const added = await addMember(c.get('session'), {
+      name: body.name,
+      email: body.email,
+      role: body.role,
+      password: body.password,
+      teamIds: body.teamIds,
+    });
+    return c.json(added, 201);
   });
 
   app.patch('/api/members/:id', async (c) => {
@@ -163,7 +241,8 @@ export function createApp() {
 
   app.delete('/api/members/:id', async (c) => {
     const id = c.req.param('id');
-    if (!UUID.test(id) || !(await removeMember(c.get('session'), id))) return c.json({ error: 'not found' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!UUID.test(id) || !(await removeMember(c.get('session'), id, body.transferTo))) return c.json({ error: 'not found' }, 404);
     return c.json({ ok: true });
   });
 
@@ -208,19 +287,44 @@ export function createApp() {
 
   app.get('/api/activity', async (c) => {
     const { userId, orgId } = c.get('session');
-    const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200);
-    const rows = await withTenant(userId, orgId, async (db) => {
-      const r = await db.query(
-        `select e.id, e.action, e.target_type, e.target_id, e.source, e.detail, e.created_at,
-                u.display_name as actor
-           from audit_events e left join users u on u.id = e.actor_user_id
-          order by e.created_at desc, e.id desc
-          limit $1`,
-        [limit],
-      );
-      return r.rows;
-    });
-    return c.json({ events: rows });
+    const limit = Math.min(Math.max(Number(c.req.query('limit')) || 100, 1), 500);
+    const events = await withTenant(userId, orgId, (db) => listActivity(db, readFilter(c.req.query()), limit));
+    return c.json({ events });
+  });
+
+  // Evidence for auditors. Admins only, and each export is itself recorded.
+  app.get('/api/activity/export', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const body = await withTenant(userId, orgId, async (db, role) =>
+      role === 'admin' ? activityCsv(db, { orgId, userId }, readFilter(c.req.query())) : null,
+    );
+    if (body === null) return c.json({ error: 'Only an admin can export the activity log.' }, 403);
+    return c.body(body, 200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="end2end-activity.csv"' });
+  });
+
+  // -------------------------------------------- connections skills need
+
+  app.get('/api/catalog/connections', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json({ connections: await withTenant(userId, orgId, (db) => listConnectionsCatalog(db)) });
+  });
+
+  app.post('/api/catalog/connections', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    return c.json({ id: await createConnection(c.get('session'), body) }, 201);
+  });
+
+  app.patch('/api/catalog/connections/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!UUID.test(id) || !(await updateConnection(c.get('session'), id, body))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/catalog/connections/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!UUID.test(id) || !(await deleteConnection(c.get('session'), id))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
   });
 
   // -------------------------------------------------------------- skills
@@ -275,6 +379,7 @@ export function createApp() {
       const settings = await getOrgSettings(db, orgId);
       return {
         ...d,
+        connections: await connectionsForSkill(db, id),
         canEdit: role === 'admin' || role === 'maintainer',
         canPropose: role !== 'viewer',
         canReview: role === 'admin' || role === 'maintainer',
@@ -313,6 +418,25 @@ export function createApp() {
     if (outcome === 'forbidden') return c.json({ error: 'Only admins and maintainers can change a skill.' }, 403);
     if (outcome === 'missing') return c.json({ error: 'not found' }, 404);
     return c.json({ ok: true });
+  });
+
+  app.put('/api/skills/:id/connections', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!UUID.test(id) || !(await setSkillConnections(c.get('session'), id, body.connectionIds))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/skills/:id/trail', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    if (!UUID.test(id)) return c.json({ error: 'not found' }, 404);
+    const out = await withTenant(userId, orgId, (db) => reviewTrailCsv(db, { orgId, userId }, id));
+    if (!out) return c.json({ error: 'not found' }, 404);
+    return c.body(out.body, 200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${out.name}-review-trail.csv"`,
+    });
   });
 
   app.get('/api/skills/:id/diff', async (c) => {

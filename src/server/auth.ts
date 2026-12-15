@@ -1,16 +1,18 @@
 // Password sign-in for the master admin. Replaced by Microsoft SSO before go-live;
 // the session shape ({ userId, orgId }) stays the same when that happens.
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
-import { audit, withSystem, withTenant } from './db.js';
+import { audit, withSystem, withTenant, withUser } from './db.js';
 
 export interface Session {
   userId: string;
   orgId: string;
+  /** True while the person is still on a starting password an admin set for them. */
+  mustChange?: boolean;
 }
 
 export class AuthError extends Error {
   constructor(
-    public code: 'setup_closed' | 'invalid_input' | 'bad_credentials' | 'rate_limited',
+    public code: 'setup_closed' | 'invalid_input' | 'bad_credentials' | 'rate_limited' | 'not_a_member',
     message: string,
   ) {
     super(message);
@@ -93,11 +95,17 @@ async function createSession(db: import('./db.js').Db, userId: string, orgId: st
 export async function resolveSession(token: string | undefined): Promise<Session | null> {
   if (!token) return null;
   return withSystem(async (db) => {
-    const r = await db.query<{ user_id: string; org_id: string }>(
-      'select user_id, org_id from sessions where token_hash = $1 and expires_at > now()',
+    // The membership join means a session stops working the moment its person leaves that org.
+    const r = await db.query<{ user_id: string; org_id: string; must_change: boolean | null }>(
+      `select s.user_id, s.org_id, c.must_change
+         from sessions s
+         join memberships m on m.user_id = s.user_id and m.org_id = s.org_id
+         left join user_credentials c on c.user_id = s.user_id
+        where s.token_hash = $1 and s.expires_at > now()`,
       [tokenHash(token)],
     );
-    return r.rows[0] ? { userId: r.rows[0].user_id, orgId: r.rows[0].org_id } : null;
+    const row = r.rows[0];
+    return row ? { userId: row.user_id, orgId: row.org_id, mustChange: row.must_change === true } : null;
   });
 }
 
@@ -201,7 +209,8 @@ export async function login(emailInput: unknown, passwordInput: unknown, clientI
   const found = await withSystem(async (db) => {
     const r = await db.query<{ id: string; password_hash: string; org_id: string | null }>(
       `select u.id, c.password_hash,
-              (select m.org_id from memberships m where m.user_id = u.id order by m.created_at limit 1) as org_id
+              (select m.org_id from memberships m where m.user_id = u.id
+                order by (m.org_id = c.last_org_id) desc, m.created_at limit 1) as org_id
          from users u join user_credentials c on c.user_id = u.id
         where u.email = $1`,
       [email],
@@ -220,4 +229,72 @@ export async function login(emailInput: unknown, passwordInput: unknown, clientI
     await audit(db, { orgId, actorUserId: found.id, action: 'auth.signed_in', targetType: 'user', targetId: found.id, source: 'web' });
     return createSession(db, found.id, orgId);
   });
+}
+
+// ----------------------------------------------------- password change
+
+/** Replaces the password, clears the must-change flag, and signs out every other device. */
+export async function changePassword(session: Session, keepToken: string | undefined, currentInput: unknown, nextInput: unknown): Promise<void> {
+  const current = typeof currentInput === 'string' ? currentInput : '';
+  const next = checkPassword(nextInput);
+  if (next === current) throw new AuthError('invalid_input', 'Choose a password different from the current one.');
+  throttle(`pw:${session.userId}`, 8);
+  const stored = await withSystem(async (db) => {
+    const r = await db.query<{ password_hash: string }>('select password_hash from user_credentials where user_id = $1', [session.userId]);
+    return r.rows[0]?.password_hash;
+  });
+  if (!stored || !(await verifyPassword(current, stored))) {
+    throw new AuthError('bad_credentials', 'The current password is not right.');
+  }
+  attempts.delete(`pw:${session.userId}`);
+  const hash = await hashPassword(next);
+  await withSystem(async (db) => {
+    await db.query('update user_credentials set password_hash = $2, must_change = false, updated_at = now() where user_id = $1', [session.userId, hash]);
+    await db.query('delete from sessions where user_id = $1 and token_hash <> $2', [session.userId, tokenHash(keepToken ?? '')]);
+  });
+  await withTenant(session.userId, session.orgId, (db) =>
+    audit(db, { orgId: session.orgId, actorUserId: session.userId, action: 'auth.password_changed', targetType: 'user', targetId: session.userId, source: 'web' }),
+  );
+}
+
+// ------------------------------------------------- several organizations
+
+export async function listOrgs(userId: string) {
+  return withUser(userId, async (db) => {
+    const r = await db.query<{ id: string; name: string; role: string }>(
+      'select o.id, o.name, m.role from orgs o join memberships m on m.org_id = o.id where m.user_id = $1 order by o.name',
+      [userId],
+    );
+    return r.rows;
+  });
+}
+
+/** Points this browser session at another organization the person belongs to. */
+export async function switchOrg(session: Session, token: string | undefined, orgId: string): Promise<void> {
+  await withSystem(async (db) => {
+    const member = await db.query('select 1 from memberships where user_id = $1 and org_id = $2', [session.userId, orgId]);
+    if (!member.rowCount) throw new AuthError('not_a_member', 'You are not a member of that organization.');
+    await db.query('update sessions set org_id = $3 where token_hash = $1 and user_id = $2', [tokenHash(token ?? ''), session.userId, orgId]);
+    await db.query('update user_credentials set last_org_id = $2 where user_id = $1', [session.userId, orgId]);
+  });
+}
+
+/** Anyone signed in can start a new organization, for example one per client, and becomes its admin. */
+export async function createOrg(session: Session, token: string | undefined, nameInput: unknown): Promise<string> {
+  const name = clean(nameInput, 'an organization name', 80);
+  const orgId = await withSystem(async (db) => {
+    const base = slugify(name);
+    const taken = await db.query<{ slug: string }>('select slug from orgs where slug = $1 or slug like $2', [base, `${base}-%`]);
+    const used = new Set(taken.rows.map((r) => r.slug));
+    let slug = base;
+    for (let n = 2; used.has(slug); n++) slug = `${base.slice(0, 56)}-${n}`;
+    const id = (await db.query<{ id: string }>('insert into orgs (name, slug) values ($1, $2) returning id', [name, slug])).rows[0]!.id;
+    await db.query("insert into memberships (org_id, user_id, role) values ($1, $2, 'admin')", [id, session.userId]);
+    return id;
+  });
+  await switchOrg(session, token, orgId);
+  await withTenant(session.userId, orgId, (db) =>
+    audit(db, { orgId, actorUserId: session.userId, action: 'org.created', targetType: 'org', targetId: orgId, source: 'web', detail: { name } }),
+  );
+  return orgId;
 }

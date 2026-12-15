@@ -20,7 +20,11 @@ Status: all five build steps are in place. Before go-live: Microsoft sign-in, a 
 - Rollback: proposes a new version holding an earlier approved version's files; it goes through review like any change.
 - People: an admin adds members with a starting password, changes roles, and removes members (which signs them out everywhere). The last admin cannot be demoted or removed.
 - Assistant connector at `/mcp` (Model Context Protocol, streamable HTTP). Claude and ChatGPT sign in per person with OAuth: dynamic client registration, PKCE, and an approval screen in this app. Tokens are stored hashed, access tokens last an hour, refresh tokens rotate. Tools: `list_skills`, `get_skill`, `read_file`, `skill_history`, `propose_change`. A proposal is always a pending version; an assistant cannot publish, and an edit that looks like it holds a secret is refused. Assistant reads and proposals are in the audit log.
-- Screens: Library, Skill, Reviews, Assistants, People, Activity, Status.
+- Joining and leaving: a new member is placed in teams when added and must replace their starting password at first sign-in (nothing else works until they do). Removing a member signs them out, disconnects their assistants, takes them out of every team, and hands the skills they owned to a named person.
+- Several organizations: one account can belong to many organizations with a different role in each, switch between them, and start a new one (for example one per client). Organizations share nothing.
+- Connections: outside systems a skill depends on are described once per organization and attached to skills; the skill page and the assistant's `get_skill` tool both list what must be connected first.
+- Auditor exports: the activity log (filterable by text, source and date) and each skill's review trail download as CSV. The review trail carries a SHA-256 fingerprint of every version's exact files, so an approval can be tied to what was approved. Exports are admin-only where they cover the whole log, and are themselves recorded.
+- Screens: Library, Skill, Reviews, Assistants, People, Activity, Account, Status.
 
 The OAuth protocol handling (PKCE checks, registration, metadata, bearer checks) is the MCP SDK's; `src/server/oauth.ts` only supplies storage. `PUBLIC_URL` sets the address the connector advertises; on Render it defaults to `RENDER_EXTERNAL_URL`.
 

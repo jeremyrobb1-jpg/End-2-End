@@ -541,12 +541,13 @@ export async function exportSkill(db: Db, ctx: Ctx, skillId: string, versionNumb
 export async function listSkills(db: Db) {
   const r = await db.query(
     `select s.id, s.name, s.description, s.status, s.tags, s.updated_at, s.published_version,
-            u.display_name as owner,
+            u.display_name as owner, s.team_id, t.name as team,
             (select count(*)::int from versions p where p.skill_id = s.id and p.status = 'pending') as pending,
             (select count(*)::int from version_findings f join versions pv on pv.id = f.version_id
               where pv.skill_id = s.id and pv.number = s.published_version) as warnings
        from skills s
        left join users u on u.id = s.owner_user_id
+       left join teams t on t.id = s.team_id
       order by s.name`,
   );
   return r.rows;

@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react';
-import { type Me, type Member, type Review, type Team, deleteJson, formatWhen, patchJson, postJson, useJson } from './api';
 import { Link } from 'react-router-dom';
+import { type Me, type Member, type Review, type Team, deleteJson, formatWhen, patchJson, postJson, useJson } from './api';
 
 const ROLES = [
   { value: 'admin', label: 'Admin', can: 'Everything, including people and settings' },
@@ -9,20 +9,38 @@ const ROLES = [
   { value: 'viewer', label: 'Viewer', can: 'Read and export' },
 ];
 const roleLabel = (r: string) => ROLES.find((x) => x.value === r)?.label ?? r;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-function AddMember({ onAdded }: { onAdded: () => void }) {
+function AddMember({ teams, onAdded }: { teams: Team[]; onAdded: () => void }) {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
-    const data = Object.fromEntries(new FormData(form).entries());
+    const data = new FormData(form);
     setBusy(true);
     setMessage(null);
     try {
-      await postJson('/api/members', data);
-      setMessage({ ok: true, text: `${String(data.name)} was added. Give them their email and starting password directly.` });
+      const res = await fetch('/api/members', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: data.get('name'),
+          email: data.get('email'),
+          role: data.get('role'),
+          password: data.get('password'),
+          teamIds: data.getAll('team'),
+        }),
+      });
+      const body = (await res.json()) as { existingAccount?: boolean; error?: string };
+      if (!res.ok) throw new Error(body.error ?? `The server answered ${res.status}.`);
+      setMessage({
+        ok: true,
+        text: body.existingAccount
+          ? `${String(data.get('email'))} already has an end2end account and was added to this organization. They keep their own password.`
+          : `${String(data.get('name'))} was added. Give them their email and starting password directly; they choose their own at first sign-in.`,
+      });
       form.reset();
       onAdded();
     } catch (err) {
@@ -52,11 +70,22 @@ function AddMember({ onAdded }: { onAdded: () => void }) {
           ))}
         </select>
       </div>
+      {teams.length > 0 ? (
+        <fieldset className="field checks">
+          <legend>Teams</legend>
+          {teams.map((t) => (
+            <label key={t.id} className="check small">
+              <input type="checkbox" name="team" value={t.id} />
+              <span>{t.name}</span>
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
       <div className="field">
         <label htmlFor="m-password">Starting password</label>
-        <input id="m-password" name="password" type="password" autoComplete="new-password" minLength={12} aria-describedby="m-password-hint" required />
+        <input id="m-password" name="password" type="password" autoComplete="new-password" minLength={12} aria-describedby="m-password-hint" />
         <p id="m-password-hint" className="hint">
-          At least 12 characters. They sign in with this email and password.
+          At least 12 characters. They must replace it at first sign-in. Leave blank only for someone who already has an end2end account.
         </p>
       </div>
       {message ? (
@@ -71,32 +100,112 @@ function AddMember({ onAdded }: { onAdded: () => void }) {
   );
 }
 
+function TeamRow({ team, members, isAdmin, act }: { team: Team; members: Member[]; isAdmin: boolean; act: (run: () => Promise<void>) => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const [picked, setPicked] = useState<string[]>(team.member_ids);
+  const names = members.filter((m) => team.member_ids.includes(m.id)).map((m) => m.display_name);
+
+  return (
+    <tr>
+      <td>{team.name}</td>
+      <td>
+        {editing ? (
+          <div className="checks">
+            {members.map((m) => (
+              <label key={m.id} className="check small">
+                <input
+                  type="checkbox"
+                  checked={picked.includes(m.id)}
+                  onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, m.id] : picked.filter((id) => id !== m.id))}
+                />
+                <span>{m.display_name}</span>
+              </label>
+            ))}
+          </div>
+        ) : names.length > 0 ? (
+          names.join(', ')
+        ) : (
+          <span className="muted">Nobody yet</span>
+        )}
+      </td>
+      <td>{team.skills}</td>
+      {isAdmin ? (
+        <td>
+          <span className="row-actions">
+            {editing ? (
+              <>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => void act(() => patchJson(`/api/teams/${team.id}`, { memberIds: picked })).then(() => setEditing(false))}
+                >
+                  Save members
+                </button>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    setPicked(team.member_ids);
+                    setEditing(false);
+                  }}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="link" onClick={() => setEditing(true)}>
+                  Change members
+                </button>
+                <button type="button" className="link danger" onClick={() => void act(() => deleteJson(`/api/teams/${team.id}`))}>
+                  Delete team
+                </button>
+              </>
+            )}
+          </span>
+        </td>
+      ) : null}
+    </tr>
+  );
+}
+
 export function People({ me }: { me: Me }) {
   const [refresh, setRefresh] = useState(0);
   const reload = () => setRefresh((n) => n + 1);
   const members = useJson<{ members: Member[] }>(`/api/members?r=${refresh}`);
-  const teams = useJson<{ teams: Team[] }>('/api/teams');
+  const teams = useJson<{ teams: Team[] }>(`/api/teams?r=${refresh}`);
   const org = useJson<{ requireSecondApprover: boolean }>(`/api/org?r=${refresh}`);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [transferTo, setTransferTo] = useState('');
   const [error, setError] = useState('');
   const isAdmin = me.role === 'admin';
+  const memberList = members.state === 'ready' ? members.data.members : [];
+  const teamList = teams.state === 'ready' ? teams.data.teams : [];
 
   async function act(run: () => Promise<void>) {
     setError('');
     try {
       await run();
       setRemoving(null);
+      setTransferTo('');
       reload();
     } catch (err) {
       setError((err as Error).message);
     }
   }
 
+  async function createTeam(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    await act(() => postJson('/api/teams', { name: new FormData(form).get('name') }));
+    form.reset();
+  }
+
   return (
     <>
       <header className="page-head">
         <h1>People</h1>
-        <p>Who can see and change skills in this organization.</p>
+        <p>Who can see and change skills in {me.org.name}.</p>
       </header>
 
       <section className="section" aria-labelledby="members-h">
@@ -119,16 +228,18 @@ export function People({ me }: { me: Me }) {
                 <th scope="col">Name</th>
                 <th scope="col">Email</th>
                 <th scope="col">Role</th>
-                <th scope="col">Added</th>
+                <th scope="col">Teams</th>
+                <th scope="col">Owns</th>
                 {isAdmin ? <th scope="col">Actions</th> : null}
               </tr>
             </thead>
             <tbody>
-              {members.data.members.map((m) => (
+              {memberList.map((m) => (
                 <tr key={m.id}>
                   <td>
                     {m.display_name}
                     {m.id === me.user.id ? <span className="muted"> (you)</span> : null}
+                    <span className="sub">Added {formatWhen(m.created_at)}</span>
                   </td>
                   <td className="mono">{m.email}</td>
                   <td>
@@ -152,20 +263,67 @@ export function People({ me }: { me: Me }) {
                       roleLabel(m.role)
                     )}
                   </td>
-                  <td className="muted nowrap">{formatWhen(m.created_at)}</td>
+                  <td>
+                    {teamList
+                      .filter((t) => m.team_ids.includes(t.id))
+                      .map((t) => t.name)
+                      .join(', ') || <span className="muted">None</span>}
+                  </td>
+                  <td className="nowrap">{plural(m.owned_skills, 'skill')}</td>
                   {isAdmin ? (
                     <td>
                       {m.id === me.user.id ? null : removing === m.id ? (
-                        <span className="row-actions">
-                          <button type="button" className="link danger" onClick={() => void act(() => deleteJson(`/api/members/${m.id}`))}>
-                            Yes, remove {m.display_name}
-                          </button>
-                          <button type="button" className="link" onClick={() => setRemoving(null)}>
-                            Keep
-                          </button>
-                        </span>
+                        <div className="remove-box">
+                          <p>
+                            Removing {m.display_name} signs them out and disconnects their assistants at once.
+                            {m.owned_skills > 0 ? ` They own ${plural(m.owned_skills, 'skill')}.` : ''}
+                          </p>
+                          {m.owned_skills > 0 ? (
+                            <p>
+                              <label htmlFor={`transfer-${m.id}`}>New owner</label>{' '}
+                              <select id={`transfer-${m.id}`} className="inline-select" value={transferTo} onChange={(e) => setTransferTo(e.currentTarget.value)}>
+                                <option value="">Leave without an owner</option>
+                                {memberList
+                                  .filter((o) => o.id !== m.id)
+                                  .map((o) => (
+                                    <option key={o.id} value={o.id}>
+                                      {o.display_name}
+                                    </option>
+                                  ))}
+                              </select>
+                            </p>
+                          ) : null}
+                          <span className="row-actions">
+                            <button
+                              type="button"
+                              className="link danger"
+                              onClick={() =>
+                                void act(async () => {
+                                  const res = await fetch(`/api/members/${m.id}`, {
+                                    method: 'DELETE',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ transferTo: transferTo || null }),
+                                  });
+                                  if (!res.ok) throw new Error(((await res.json()) as { error?: string }).error ?? 'Could not remove this person.');
+                                })
+                              }
+                            >
+                              Yes, remove {m.display_name}
+                            </button>
+                            <button type="button" className="link" onClick={() => setRemoving(null)}>
+                              Keep
+                            </button>
+                          </span>
+                        </div>
                       ) : (
-                        <button type="button" className="link" onClick={() => setRemoving(m.id)}>
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => {
+                            setTransferTo('');
+                            setRemoving(m.id);
+                          }}
+                        >
                           Remove
                         </button>
                       )}
@@ -178,31 +336,48 @@ export function People({ me }: { me: Me }) {
         )}
       </section>
 
-      <section className="section" aria-labelledby="roles-h">
-        <h2 id="roles-h">What each role can do</h2>
-        <table className="table">
-          <thead>
-            <tr>
-              <th scope="col">Role</th>
-              <th scope="col">Can</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ROLES.map((r) => (
-              <tr key={r.value}>
-                <td>{r.label}</td>
-                <td>{r.can}</td>
+      <section className="section" aria-labelledby="teams-h">
+        <h2 id="teams-h">Teams</h2>
+        {isAdmin ? (
+          <form className="toolbar" onSubmit={(e) => void createTeam(e)}>
+            <label htmlFor="team-name">New team</label>
+            <input id="team-name" name="name" type="text" autoComplete="off" required />
+            <button type="submit" className="button secondary">
+              Create team
+            </button>
+          </form>
+        ) : null}
+        {teams.state !== 'ready' ? (
+          <p className="state">Loading…</p>
+        ) : teamList.length === 0 ? (
+          <div className="empty">
+            <h2>No teams yet</h2>
+            <p>Teams group people and skills, so a new member can be given the right set on their first day.</p>
+          </div>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Team</th>
+                <th scope="col">Members</th>
+                <th scope="col">Skills</th>
+                {isAdmin ? <th scope="col">Actions</th> : null}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {teamList.map((t) => (
+                <TeamRow key={`${t.id}:${t.member_ids.join()}`} team={t} members={memberList} isAdmin={isAdmin} act={act} />
+              ))}
+            </tbody>
+          </table>
+        )}
       </section>
 
       {isAdmin ? (
         <>
           <section className="section" aria-labelledby="add-h">
             <h2 id="add-h">Add a member</h2>
-            <AddMember onAdded={reload} />
+            <AddMember teams={teamList} onAdded={reload} />
           </section>
 
           <section className="section" aria-labelledby="rule-h">
@@ -233,30 +408,24 @@ export function People({ me }: { me: Me }) {
         </>
       ) : null}
 
-      <section className="section" aria-labelledby="teams-h">
-        <h2 id="teams-h">Teams</h2>
-        {teams.state === 'ready' && teams.data.teams.length > 0 ? (
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">Team</th>
-                <th scope="col">Created</th>
+      <section className="section" aria-labelledby="roles-h">
+        <h2 id="roles-h">What each role can do</h2>
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">Role</th>
+              <th scope="col">Can</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ROLES.map((r) => (
+              <tr key={r.value}>
+                <td>{r.label}</td>
+                <td>{r.can}</td>
               </tr>
-            </thead>
-            <tbody>
-              {teams.data.teams.map((t) => (
-                <tr key={t.id}>
-                  <td>{t.name}</td>
-                  <td className="muted">{formatWhen(t.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : teams.state === 'ready' ? (
-          <p className="state">No teams yet.</p>
-        ) : (
-          <p className="state">Loading…</p>
-        )}
+            ))}
+          </tbody>
+        </table>
       </section>
     </>
   );

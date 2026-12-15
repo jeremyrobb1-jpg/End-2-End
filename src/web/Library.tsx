@@ -91,19 +91,22 @@ export function Library() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [tag, setTag] = useState('');
+  const [team, setTeam] = useState('');
   // Keep the last loaded list on screen while it reloads after an import.
   const [all, setAll] = useState<Skill[] | null>(null);
   if (skills.state === 'ready' && skills.data.skills !== all) setAll(skills.data.skills);
   const allTags = useMemo(() => [...new Set((all ?? []).flatMap((s) => s.tags))].sort(), [all]);
+  const allTeams = useMemo(() => [...new Set((all ?? []).map((s) => s.team).filter((t): t is string => Boolean(t)))].sort(), [all]);
   const shown = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return (all ?? []).filter((s) => {
       if (status && s.status !== status) return false;
       if (tag && !s.tags.includes(tag)) return false;
-      const hay = `${s.name} ${s.description} ${s.tags.join(' ')} ${s.owner ?? ''}`.toLowerCase();
+      if (team && s.team !== team) return false;
+      const hay = `${s.name} ${s.description} ${s.tags.join(' ')} ${s.owner ?? ''} ${s.team ?? ''}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     });
-  }, [all, query, status, tag]);
+  }, [all, query, status, tag, team]);
 
   async function send(pkg: Package, acknowledge: boolean): Promise<Result> {
     try {
@@ -239,7 +242,7 @@ export function Library() {
           <>
             <div className="toolbar" role="search">
               <label htmlFor="q">Search</label>
-              <input id="q" type="search" value={query} onChange={(e) => setQuery(e.currentTarget.value)} placeholder="Name, description or tag" />
+              <input id="q" type="search" value={query} onChange={(e) => setQuery(e.currentTarget.value)} placeholder="Name, description, tag or owner" />
               <label htmlFor="status-f">Status</label>
               <select id="status-f" value={status} onChange={(e) => setStatus(e.currentTarget.value)}>
                 <option value="">All</option>
@@ -256,6 +259,19 @@ export function Library() {
                   </option>
                 ))}
               </select>
+              {allTeams.length > 0 ? (
+                <>
+                  <label htmlFor="team-f">Team</label>
+                  <select id="team-f" value={team} onChange={(e) => setTeam(e.currentTarget.value)}>
+                    <option value="">All</option>
+                    {allTeams.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : null}
               <span className="muted count" aria-live="polite">
                 {shown.length === all.length ? plural(all.length, 'skill') : `${shown.length} of ${plural(all.length, 'skill')}`}
               </span>
@@ -272,6 +288,7 @@ export function Library() {
                       setQuery('');
                       setStatus('');
                       setTag('');
+                      setTeam('');
                     }}
                   >
                     Clear search and filters
@@ -308,7 +325,10 @@ export function Library() {
                         ) : null}
                         {s.warnings > 0 ? <span className="warn-line">{plural(s.warnings, 'possible secret')} accepted in the published version.</span> : null}
                       </td>
-                      <td className="nowrap">{s.owner ?? <span className="muted">No owner</span>}</td>
+                      <td className="nowrap">
+                        {s.owner ?? <span className="muted">No owner</span>}
+                        {s.team ? <span className="sub">{s.team}</span> : null}
+                      </td>
                       <td className={`nowrap status ${s.status}`}>{STATUS_LABEL[s.status] ?? s.status}</td>
                       <td className="nowrap">
                         {s.published_version ? `Version ${s.published_version}` : <span className="muted">Not yet</span>}

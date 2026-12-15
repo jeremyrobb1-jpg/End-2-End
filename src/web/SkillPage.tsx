@@ -3,6 +3,7 @@ import Markdown from 'react-markdown';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import remarkGfm from 'remark-gfm';
 import {
+  type CatalogConnection,
   type FileView,
   type Member,
   type SkillDetail,
@@ -14,6 +15,7 @@ import {
   formatWhen,
   patchJson,
   postJson,
+  putJson,
   useJson,
 } from './api';
 
@@ -413,6 +415,11 @@ function Versions({ detail, onCompare, onDone }: { detail: SkillDetail; onCompar
         </tbody>
       </table>
       <p className="hint center">Rolling back creates a new version with the old files. It goes through review like any other change.</p>
+      <p className="center export-line">
+        <a href={`/api/skills/${detail.skill.id}/trail`} download>
+          Download the review trail as CSV
+        </a>
+      </p>
     </>
   );
 }
@@ -488,6 +495,57 @@ function Settings({ detail, onSaved }: { detail: SkillDetail; onSaved: () => voi
         {busy ? 'Saving…' : 'Save changes'}
       </button>
     </form>
+  );
+}
+
+function NeededConnections({ detail, onSaved }: { detail: SkillDetail; onSaved: () => void }) {
+  const catalog = useJson<{ connections: CatalogConnection[] }>('/api/catalog/connections');
+  const [picked, setPicked] = useState<string[]>(detail.connections.map((c) => c.id));
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function save() {
+    setMessage(null);
+    try {
+      await putJson(`/api/skills/${detail.skill.id}/connections`, { connectionIds: picked });
+      setMessage({ ok: true, text: 'Saved.' });
+      onSaved();
+    } catch (err) {
+      setMessage({ ok: false, text: (err as Error).message });
+    }
+  }
+
+  if (catalog.state !== 'ready') return <p className="state">Loading…</p>;
+  if (catalog.data.connections.length === 0) {
+    return (
+      <p className="hint center">
+        No connections are described yet. Add them on the <Link to="/assistants">Assistants page</Link>, then choose which ones this skill needs.
+      </p>
+    );
+  }
+  return (
+    <div className="form settings">
+      <fieldset className="field checks">
+        <legend>This skill needs</legend>
+        {catalog.data.connections.map((c) => (
+          <label key={c.id} className="check small">
+            <input
+              type="checkbox"
+              checked={picked.includes(c.id)}
+              onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, c.id] : picked.filter((id) => id !== c.id))}
+            />
+            <span>{c.name}</span>
+          </label>
+        ))}
+      </fieldset>
+      {message ? (
+        <p className={message.ok ? 'form-ok' : 'form-error'} role={message.ok ? 'status' : 'alert'}>
+          {message.text}
+        </p>
+      ) : null}
+      <button type="button" className="button wide" onClick={() => void save()}>
+        Save connections
+      </button>
+    </div>
   );
 }
 
@@ -608,6 +666,29 @@ export function SkillPage() {
                 Showing version {detail.shownVersion}, which is not the published version.
               </p>
             ) : null}
+            {detail.connections.length > 0 ? (
+              <section className="needs" aria-labelledby="needs-h">
+                <h2 id="needs-h">Connect these before using this skill</h2>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Connection</th>
+                      <th scope="col">Address</th>
+                      <th scope="col">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detail.connections.map((c) => (
+                      <tr key={c.id}>
+                        <td>{c.name}</td>
+                        <td className="mono">{c.address || <span className="muted">Not given</span>}</td>
+                        <td>{c.notes}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            ) : null}
             <SkillMdBody key={detail.shownVersion} detail={detail} />
           </>
         ) : null}
@@ -628,7 +709,15 @@ export function SkillPage() {
         {tab === 'versions' ? (
           <Versions detail={detail} onCompare={(f, t) => go('changes', { from: String(f), to: String(t) })} onDone={reload} />
         ) : null}
-        {tab === 'settings' && detail.canEdit ? <Settings detail={detail} onSaved={reload} /> : null}
+        {tab === 'settings' && detail.canEdit ? (
+          <>
+            <Settings detail={detail} onSaved={reload} />
+            <section className="section" aria-labelledby="conn-h">
+              <h2 id="conn-h">Connections</h2>
+              <NeededConnections detail={detail} onSaved={reload} />
+            </section>
+          </>
+        ) : null}
       </section>
     </>
   );

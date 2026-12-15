@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { type Me, deleteJson, formatWhen, useJson } from './api';
+import { type FormEvent, useState } from 'react';
+import { type CatalogConnection, type Me, deleteJson, formatWhen, postJson, useJson } from './api';
 
 interface Connection {
   id: string;
@@ -89,7 +89,112 @@ export function ConnectApproval({ me }: { me: Me }) {
   );
 }
 
-export function Assistants() {
+function Catalog({ canManage }: { canManage: boolean }) {
+  const [refresh, setRefresh] = useState(0);
+  const catalog = useJson<{ connections: CatalogConnection[] }>(`/api/catalog/connections?r=${refresh}`);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function add(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setMessage(null);
+    try {
+      await postJson('/api/catalog/connections', Object.fromEntries(new FormData(form).entries()));
+      form.reset();
+      setMessage({ ok: true, text: 'Added. Attach it to a skill from that skill\'s Settings tab.' });
+      setRefresh((n) => n + 1);
+    } catch (err) {
+      setMessage({ ok: false, text: (err as Error).message });
+    }
+  }
+
+  async function remove(id: string) {
+    setMessage(null);
+    try {
+      await deleteJson(`/api/catalog/connections/${id}`);
+      setRefresh((n) => n + 1);
+    } catch (err) {
+      setMessage({ ok: false, text: (err as Error).message });
+    }
+  }
+
+  return (
+    <>
+      {catalog.state !== 'ready' ? (
+        <p className="state">Loading…</p>
+      ) : catalog.data.connections.length === 0 ? (
+        <div className="empty">
+          <h2>No connections described</h2>
+          <p>
+            A connection is an outside system a skill expects the assistant to reach, such as an ERP or a data warehouse. Describe each one once, then
+            attach it to the skills that need it.
+          </p>
+        </div>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">Connection</th>
+              <th scope="col">Address</th>
+              <th scope="col">Notes</th>
+              <th scope="col">Skills using it</th>
+              {canManage ? <th scope="col">Action</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {catalog.data.connections.map((c) => (
+              <tr key={c.id}>
+                <td>{c.name}</td>
+                <td className="mono">{c.address || <span className="muted">Not given</span>}</td>
+                <td>{c.notes}</td>
+                <td>{c.skills ?? 0}</td>
+                {canManage ? (
+                  <td>
+                    <button type="button" className="link danger" onClick={() => void remove(c.id)}>
+                      Delete
+                    </button>
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {canManage ? (
+        <form className="form settings spaced" onSubmit={(e) => void add(e)}>
+          <div className="field">
+            <label htmlFor="c-name">Name</label>
+            <input id="c-name" name="name" type="text" autoComplete="off" required />
+          </div>
+          <div className="field">
+            <label htmlFor="c-address">Address</label>
+            <input id="c-address" name="address" type="url" autoComplete="off" placeholder="https://" aria-describedby="c-address-hint" />
+            <p id="c-address-hint" className="hint">
+              The connector address to add in the assistant, if there is one.
+            </p>
+          </div>
+          <div className="field">
+            <label htmlFor="c-notes">Notes</label>
+            <textarea id="c-notes" name="notes" rows={2} aria-describedby="c-notes-hint" />
+            <p id="c-notes-hint" className="hint">
+              How to get access, which role to use, who to ask.
+            </p>
+          </div>
+          {message ? (
+            <p className={message.ok ? 'form-ok' : 'form-error'} role={message.ok ? 'status' : 'alert'}>
+              {message.text}
+            </p>
+          ) : null}
+          <button className="button wide" type="submit">
+            Add connection
+          </button>
+        </form>
+      ) : null}
+    </>
+  );
+}
+
+export function Assistants({ me }: { me: Me }) {
   const [refresh, setRefresh] = useState(0);
   const connections = useJson<{ connections: Connection[] }>(`/api/connections?r=${refresh}`);
   const [copied, setCopied] = useState(false);
@@ -186,6 +291,11 @@ export function Assistants() {
           </tbody>
         </table>
         <p className="hint center">An assistant acts with your role. Everything it reads or proposes is recorded in Activity.</p>
+      </section>
+
+      <section className="section" aria-labelledby="catalog-h">
+        <h2 id="catalog-h">Connections skills depend on</h2>
+        <Catalog canManage={me.role === 'admin' || me.role === 'maintainer'} />
       </section>
 
       <section className="section" aria-labelledby="mine-h">

@@ -5,6 +5,7 @@ import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { connectionsForSkill } from './connections.js';
 import { withTenant } from './db.js';
 import { InputError, RefusedError, getFile, getSkill, listSkills, proposeEdit, recordRead, skillIdByName } from './skills.js';
 
@@ -100,6 +101,7 @@ export function buildMcpServer(auth: AuthInfo, publicUrl: string): McpServer {
             published_version: detail.skill.published_version,
             showing_version: detail.shownVersion,
             files: detail.files.map((f) => ({ path: f.path, size: f.size })),
+            requires_connections: (await connectionsForSkill(db, id)).map((c) => ({ name: c.name, address: c.address || null, notes: c.notes || null })),
             skill_md: skillMd?.text ?? null,
           });
         }),
