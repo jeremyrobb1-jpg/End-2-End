@@ -62,6 +62,8 @@ Every org-owned table must have an `org_id` column, `enable` and `force` row lev
 
 Three pages need no account and ask the server for nothing: the homepage (`/`, shown to anyone not signed in), `/privacy` and `/terms`, all in `src/web/Public.tsx` and `src/web/Legal.tsx`. Sign-in is at `/signin`. A brand-new install with no organization still opens on setup.
 
+The drawing in the homepage hero is one of ten in `src/web/Heroes.tsx`. `/hero-options` shows all ten for choosing, `/?hero=4` previews one in place, and `DEFAULT_HERO` sets which one the homepage shows.
+
 The privacy policy and terms describe what this code does. Change them when the code changes what is stored or sent. Facts about who runs the site (legal name, contact address, governing law, the date shown) live in `src/web/site.ts`; a value left empty there is left out of the pages.
 
 ## The local runner

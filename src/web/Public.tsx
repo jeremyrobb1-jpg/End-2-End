@@ -1,10 +1,9 @@
 // The pages anyone can read without an account: the homepage, the privacy policy and the terms.
 // None of them asks the server for anything.
-import { type ReactNode, useEffect, useState } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { type ReactNode, useEffect } from 'react';
+import { Link, NavLink, useSearchParams } from 'react-router-dom';
+import { DEFAULT_HERO, HEROES } from './Heroes';
 import { SITE } from './site';
-
-const REDUCED = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 export function PublicShell({ title, children }: { title: string; children: ReactNode }) {
   useEffect(() => {
@@ -45,79 +44,6 @@ export function PublicShell({ title, children }: { title: string; children: Reac
 
 // ------------------------------------------------------------------ homepage
 
-// One scheduled run, start to finish, in the order it happens.
-const RUN = [
-  { at: '06:00', text: 'Schedule fires on your always-on machine' },
-  { at: '06:00', text: 'Pulls the current approved version of the skill' },
-  { at: '06:00', text: 'Reads 26 rows from your database, on your machine' },
-  { at: '06:01', text: 'Signs in to Claude with no stored API key' },
-  { at: '06:03', text: 'Saves 2026-11 month-end review.pptx to your folder' },
-  { at: '06:03', text: 'Tells end2end: names, counts and times only' },
-];
-const TYPE_MS = 16;
-const LINE_PAUSE_MS = 380;
-const LOOP_MS = 5000;
-
-/** A scheduled run typed out line by line. It starts again five seconds after it finishes. */
-function RunTicker() {
-  const total = RUN.reduce((n, l) => n + l.text.length, 0);
-  // Progress is one number: how many characters have been typed across all lines.
-  const [typed, setTyped] = useState(REDUCED ? total : 0);
-  useEffect(() => {
-    if (REDUCED) return;
-    let timer: number;
-    if (typed >= total) {
-      timer = window.setTimeout(() => setTyped(0), LOOP_MS);
-    } else {
-      let before = 0;
-      let endOfLine = false;
-      for (const l of RUN) {
-        before += l.text.length;
-        if (typed === before) endOfLine = true;
-      }
-      timer = window.setTimeout(() => setTyped((n) => n + 1), endOfLine && typed > 0 ? LINE_PAUSE_MS : TYPE_MS);
-    }
-    return () => window.clearTimeout(timer);
-  }, [typed, total]);
-
-  let offset = 0;
-  return (
-    <div className="home-run">
-      <div className="home-run-bar">
-        <span className="home-run-title">month-end-deck</span>
-        <span className="home-run-meta">Day 3 of each month, nobody at the desk</span>
-      </div>
-      {/* The typing is decoration. People using a screen reader get the same steps as a plain list. */}
-      <ol className="sr-only">
-        {RUN.map((l) => (
-          <li key={l.text}>
-            {l.at}: {l.text}
-          </li>
-        ))}
-      </ol>
-      <ol className="home-run-lines" aria-hidden="true">
-        {RUN.map((l) => {
-          const start = offset;
-          offset += l.text.length;
-          const shown = Math.max(0, Math.min(l.text.length, typed - start));
-          const done = typed >= start + l.text.length;
-          const current = !done && typed >= start;
-          return (
-            <li key={l.text} className={done ? 'done' : current ? 'typing' : 'waiting'}>
-              <span className="home-run-at">{l.at}</span>
-              <span className="home-run-text">
-                {l.text.slice(0, shown)}
-                {current ? <span className="home-caret" /> : null}
-              </span>
-              <span className="home-run-tick">{done ? 'Done' : ''}</span>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
-}
-
 const DOES = [
   { title: 'One library, both assistants', text: 'Import a skill once. People use the current approved version from Claude or ChatGPT.' },
   { title: 'Nothing changes without review', text: 'Every new version waits for a reviewer, who sees exactly what changed before it is published.' },
@@ -128,6 +54,9 @@ const DOES = [
 ];
 
 export function Home() {
+  // ?hero=4 previews drawing number 4 in place, so each can be judged on the real page.
+  const asked = Number(useSearchParams()[0].get('hero'));
+  const { Hero } = HEROES[(Number.isInteger(asked) && asked >= 1 && asked <= HEROES.length ? asked : DEFAULT_HERO) - 1]!;
   return (
     <PublicShell title="end2end: one approved library of AI skills for your company">
       <section className="home-hero">
@@ -149,7 +78,7 @@ export function Home() {
             </Link>
           )}
         </p>
-        <RunTicker />
+        <Hero />
       </section>
 
       <section className="section" aria-labelledby="does-h">
@@ -221,6 +150,30 @@ export function Home() {
         </p>
         <p className="hint center">end2end is in early access. Sign-in with Microsoft and scheduled runs with ChatGPT are not available yet.</p>
       </section>
+    </PublicShell>
+  );
+}
+
+/** All ten hero drawings on one page, numbered, for choosing between them. Not linked from anywhere. */
+export function HeroOptions() {
+  return (
+    <PublicShell title="Hero options · end2end">
+      <header className="page-head">
+        <h1>Ten ways to show the big picture</h1>
+        <p>Each one plays, holds for five seconds and starts again. Pick a number, or open one on the homepage to see it in place.</p>
+      </header>
+      {HEROES.map(({ name, says, Hero }, i) => (
+        <section key={name} className="hero-option" aria-labelledby={`hero-${i + 1}`}>
+          <h2 id={`hero-${i + 1}`}>
+            {i + 1}. {name}
+          </h2>
+          <p className="section-lead">{says}</p>
+          <Hero />
+          <p className="hero-use">
+            <Link to={`/?hero=${i + 1}`}>See number {i + 1} on the homepage</Link>
+          </p>
+        </section>
+      ))}
     </PublicShell>
   );
 }
