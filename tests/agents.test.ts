@@ -295,4 +295,12 @@ test('a live link is a pointer skill: the real name and description, and an orde
   assert.match(text, /`get_skill` tool with the name `variance-notes`/);
   assert.match(text, /connector address: http:\/\/localhost\/mcp/);
   assert.ok(!text.includes('Always lead with the largest variance'), 'the pointer carries none of the instructions');
+
+  // A full copy goes stale, so only the people who look after the library can take one.
+  for (const who of [viewer, contributor]) {
+    const refused = await send(who, 'GET', `/api/skills/${skillId}/export`);
+    assert.equal(refused.status, 403);
+    assert.match((await json(refused)).error, /a copy does not update/);
+  }
+  assert.equal((await send(admin, 'GET', `/api/skills/${skillId}/export?format=skill`)).status, 200);
 });

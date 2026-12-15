@@ -408,9 +408,11 @@ function Versions({ detail, onCompare, onDone }: { detail: SkillDetail; onCompar
                         Roll back to this
                       </button>
                     ) : null}
-                    <a href={`/api/skills/${detail.skill.id}/export?version=${v.number}`} download aria-label={`Export version ${v.number} as .zip`}>
-                      .zip
-                    </a>
+                    {detail.canReview ? (
+                      <a href={`/api/skills/${detail.skill.id}/export?version=${v.number}`} download aria-label={`Export a copy of version ${v.number} as .zip`}>
+                        Copy (.zip)
+                      </a>
+                    ) : null}
                   </span>
                 </td>
               </tr>
@@ -426,6 +428,11 @@ function Versions({ detail, onCompare, onDone }: { detail: SkillDetail; onCompar
           </a>
           . Install it once in Claude or ChatGPT in place of the skill itself. It holds no instructions: each time, the assistant fetches the current
           published version from end2end through the connector, so an update here reaches everyone without a new upload.
+        </p>
+      ) : null}
+      {detail.canReview ? (
+        <p className="hint center">
+          A copy does not update when the skill changes, so only admins and maintainers can take one, for backups and audits.
         </p>
       ) : null}
       <p className="center export-line">

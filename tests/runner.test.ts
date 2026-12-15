@@ -311,6 +311,16 @@ test('a newly approved version replaces the local copy; a run cannot mix version
   assert.equal((await jobs.finishRun(fresh.run, { outputs: ['report.txt'] })).ran_the_approved_version, true);
 });
 
+test('a run always starts from the current approved version, with no manual sync', async () => {
+  const v3 = await importAndPublish(admin, skillZip(SCRIPT + "print('version three')\n"));
+  assert.equal(v3.version, 3);
+  const run = await jobs.startRun('ledger', '2026-02');
+  assert.equal(run.skill_version, 3);
+  assert.match(run.skill_check, /current approved version/);
+  assert.match((await jobs.runScript(run.run, 'scripts/summarize.py', ['actuals.csv'])).output, /version three/);
+  await jobs.finishRun(run.run, {});
+});
+
 test('the server accepts only a summary, and flags a run whose files were not the approved ones', async () => {
   const post = async (body: unknown) => auth.api('/runner/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const good = { job: 'manual', skill: 'ledger-summary', skill_version: 2, status: 'succeeded', started_at: new Date().toISOString(), duration_ms: 1200 };
@@ -355,12 +365,15 @@ test('signing out stops everything that needs end2end, and an unsent report wait
   await assert.rejects(() => skills.syncSkills(), /not signed in/);
   const done = await jobs.finishRun(pendingRun.run, {});
   assert.equal(done.reported_to_end2end, false);
-  assert.equal(readdirSync(path.join(home, 'unsent')).length, 1);
+  const offline = await jobs.startRun('ledger', '2026-02');
+  assert.match(offline.skill_check, /^not checked: .*not signed in.*Using the copy already on this computer/);
+  await jobs.finishRun(offline.run, { status: 'failed', error: 'test' });
+  assert.equal(readdirSync(path.join(home, 'unsent')).length, 2);
   const count = async () => (await inOrg<{ n: number }>('select count(*)::int as n from job_runs'))[0]!.n;
   const before = await count();
   await approveInBrowser(await auth.beginSignIn(), admin);
-  assert.equal(await jobs.sendUnsent(), 1);
-  assert.equal(await count(), before + 1);
+  assert.equal(await jobs.sendUnsent(), 2);
+  assert.equal(await count(), before + 2);
   assert.equal(readdirSync(path.join(home, 'unsent')).length, 0);
 });
 

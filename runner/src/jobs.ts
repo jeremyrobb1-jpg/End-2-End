@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFile
 import path from 'node:path';
 import { api } from './auth.js';
 import { pythonFor, runPython } from './python.js';
-import { skillDir, skillMeta, verifySkill } from './skills.js';
+import { skillDir, skillMeta, syncSkills, verifySkill } from './skills.js';
 import { type Source, type SourceResult, runSource, validateSource } from './sources.js';
 import { COMPUTER, Refused, SLUG, dir, exists, inside, readJson, writeJson } from './store.js';
 
@@ -78,9 +78,21 @@ export async function startRun(jobName: string, periodInput?: string) {
   const job = getJob(jobName);
   const period = periodInput ? String(periodInput).trim() : null;
   if (period && !PERIOD.test(period)) throw new Refused('period must look like 2026-02.');
+  // Every run starts by asking end2end for the current approved version, so a skill that changed
+  // since the last run is picked up without anyone remembering to sync.
+  let upToDate = 'checked with end2end: this is the current approved version';
+  try {
+    await syncSkills();
+  } catch (err) {
+    if (!(err instanceof Refused)) throw err;
+    upToDate = `not checked: ${err.message} Using the copy already on this computer.`;
+  }
   const skill = verifySkill(job.skill);
   const started = new Date();
-  const stamp = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')}${period ? `-${period}` : ''}`;
+  // Seconds are not enough: two runs started in the same second must not share a folder.
+  const base = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')}${period ? `-${period}` : ''}`;
+  let stamp = base;
+  for (let n = 2; exists(path.join(jobDir(job.name), 'runs', stamp)); n++) stamp = `${base}.${n}`;
   const root = path.join(jobDir(job.name), 'runs', stamp);
   mkdirSync(root, { recursive: true });
 
@@ -106,7 +118,7 @@ export async function startRun(jobName: string, periodInput?: string) {
     throw err;
   }
   writeJson(path.join(root, '.run.json'), state);
-  return { run: `${job.name}/${stamp}`, folder: root, skill: job.skill, skill_version: skill.version, period, sources: results, carried_over: carried };
+  return { run: `${job.name}/${stamp}`, folder: root, skill: job.skill, skill_version: skill.version, skill_check: upToDate, period, sources: results, carried_over: carried };
 }
 
 const visible = (root: string) => readdirSync(root).filter((f) => !f.startsWith('.'));

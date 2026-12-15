@@ -306,7 +306,7 @@ export function Library() {
                     <th scope="col">Status</th>
                     <th scope="col">Published</th>
                     <th scope="col">Updated</th>
-                    <th scope="col">Export</th>
+                    <th scope="col">Install</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -342,14 +342,9 @@ export function Library() {
                       <td className="muted nowrap">{formatWhen(s.updated_at)}</td>
                       <td>
                         {s.published_version ? (
-                          <span className="export-links">
-                            <a href={`/api/skills/${s.id}/export`} download aria-label={`Export ${s.name} as .zip`}>
-                              .zip
-                            </a>
-                            <a href={`/api/skills/${s.id}/export?format=skill`} download aria-label={`Export ${s.name} as .skill`}>
-                              .skill
-                            </a>
-                          </span>
+                          <a href={`/api/skills/${s.id}/export?format=live`} download aria-label={`Download the live link for ${s.name}`} title="Install once in Claude or ChatGPT. It always runs the current approved version.">
+                            Live link
+                          </a>
                         ) : null}
                       </td>
                     </tr>

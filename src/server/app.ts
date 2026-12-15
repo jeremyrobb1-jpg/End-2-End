@@ -672,7 +672,12 @@ export function createApp() {
     }
     const ext = c.req.query('format') === 'skill' ? 'skill' : 'zip';
 
-    const out = await withTenant(userId, orgId, (db) => exportSkill(db, { orgId, userId, source: 'web' }, id, version));
+    // A full copy stops following the skill the moment it is downloaded, so only the people who look after
+    // the library can take one (backups, audits, a vendor upload). Everyone else uses the live link.
+    const out = await withTenant(userId, orgId, (db, role) => {
+      if (role !== 'admin' && role !== 'maintainer') throw new RefusedError('Only an admin or maintainer can export a copy, because a copy does not update. Use the live link: it always runs the current approved version.');
+      return exportSkill(db, { orgId, userId, source: 'web' }, id, version);
+    });
     if (!out) return c.json({ error: 'No published version of this skill exists yet.' }, 404);
     return c.body(out.archive as Uint8Array<ArrayBuffer>, 200, {
       'Content-Type': 'application/zip',
