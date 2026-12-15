@@ -8,6 +8,7 @@ import { ImportError, MAX_ARCHIVE_BYTES, readArchive, readSkillMeta } from './ar
 import { AuthError, SESSION_MAX_AGE_SECONDS, type Session, endSession, login, resolveSession, setup, setupNeeded } from './auth.js';
 import { isolationStatus, pool, withTenant } from './db.js';
 import { scanFiles } from './scan.js';
+import { answerRequest, endConnection, getPendingRequest, listConnections } from './oauth.js';
 import { addMember, changeRole, getOrgSettings, removeMember, setRequireSecondApprover } from './members.js';
 import {
   InputError,
@@ -174,6 +175,28 @@ export function createApp() {
   app.patch('/api/org', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     await setRequireSecondApprover(c.get('session'), body.requireSecondApprover);
+    return c.json({ ok: true });
+  });
+
+  // --------------------------------------------------------- assistants
+
+  app.get('/api/connect/:id', async (c) => {
+    const pending = await getPendingRequest(c.req.param('id'));
+    return pending ? c.json(pending) : c.json({ error: 'This connection request has expired. Start again from the assistant.' }, 404);
+  });
+
+  app.post('/api/connect/:id/:answer', async (c) => {
+    const answer = c.req.param('answer');
+    if (answer !== 'approve' && answer !== 'deny') return c.json({ error: 'not found' }, 404);
+    const redirect = await answerRequest(c.get('session'), c.req.param('id'), answer === 'approve');
+    return redirect ? c.json({ redirect }) : c.json({ error: 'This connection request has expired. Start again from the assistant.' }, 404);
+  });
+
+  app.get('/api/connections', async (c) => c.json({ connections: await listConnections(c.get('session')) }));
+
+  app.delete('/api/connections/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!UUID.test(id) || !(await endConnection(c.get('session'), id))) return c.json({ error: 'not found' }, 404);
     return c.json({ ok: true });
   });
 

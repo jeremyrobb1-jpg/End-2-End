@@ -2,9 +2,9 @@
 // withTenant, so row-level security already limits it to one org.
 import { createHash } from 'node:crypto';
 import { structuredPatch } from 'diff';
-import { type SkillFile, type SkillMeta, writeArchive } from './archive.js';
+import { ImportError, MAX_ARCHIVE_BYTES, MAX_FILES, type SkillFile, type SkillMeta, normalizePath, readSkillMeta, writeArchive } from './archive.js';
 import { type Db, type Role, audit } from './db.js';
-import type { Finding } from './scan.js';
+import { type Finding, scanFiles } from './scan.js';
 
 export class InputError extends Error {}
 /** The request is understood but not allowed for this person or in this state. */
@@ -14,6 +14,7 @@ interface Ctx {
   orgId: string;
   userId: string;
   source: 'web' | 'mcp' | 'api';
+  via?: string; // which assistant, when the source is mcp
 }
 
 interface ManifestEntry {
@@ -148,6 +149,160 @@ export async function importSkill(
   });
 
   return { skillId, name: meta.name, version: version.number, changed: true, fileCount: manifest.length, totalBytes };
+}
+
+// ------------------------------------------------ edits from assistants
+
+export interface EditInput {
+  files: { path: string; content: string }[];
+  deletePaths: string[];
+  message: string;
+}
+
+export interface EditResult {
+  skillId: string;
+  name: string;
+  version: number | null; // null when the edit changes nothing
+  basedOn: number | null;
+  changedPaths: string[];
+}
+
+const MAX_EDIT_FILE_BYTES = 1024 * 1024;
+
+/**
+ * An assistant's edit: text files to write and paths to remove, applied on top
+ * of the published version. The result is always a pending version for a person
+ * to review. Possible secrets stop the edit outright; there is no override here.
+ */
+export async function proposeEdit(db: Db, ctx: Ctx, role: Role, name: string, input: EditInput): Promise<EditResult> {
+  if (role === 'viewer') throw new RefusedError('This person has the viewer role, which cannot propose changes.');
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) throw new InputError('Skill names are 1 to 64 lowercase letters, numbers and hyphens.');
+  if (input.files.length === 0 && input.deletePaths.length === 0) throw new InputError('Give at least one file to write or one path to delete.');
+  const message = input.message.trim().slice(0, 500);
+  if (!message) throw new InputError('Give a short message saying what this change does and why.');
+
+  const writes = new Map<string, Uint8Array>();
+  for (const f of input.files) {
+    let path: string | null;
+    try {
+      path = normalizePath(f.path);
+    } catch (err) {
+      throw new InputError((err as Error).message);
+    }
+    if (!path) throw new InputError(`"${f.path}" is not a file path that can be stored.`);
+    const bytes = new TextEncoder().encode(f.content);
+    if (bytes.byteLength > MAX_EDIT_FILE_BYTES) throw new InputError(`${path} is larger than 1 MB.`);
+    writes.set(path, bytes);
+  }
+
+  const skill = (await db.query<{ id: string; published_version: number | null }>('select id, published_version from skills where name = $1 for update', [name]))
+    .rows[0];
+
+  let base: ManifestEntry[] = [];
+  let basedOn: number | null = null;
+  if (skill) {
+    const baseVersion = (
+      await db.query<{ id: string; number: number }>(
+        `select id, number from versions
+          where skill_id = $1 and (number = $2 or ($2::int is null and status = 'pending'))
+          order by number desc limit 1`,
+        [skill.id, skill.published_version],
+      )
+    ).rows[0];
+    if (baseVersion) {
+      base = await manifestOf(db, baseVersion.id);
+      basedOn = baseVersion.number;
+    }
+  }
+
+  const next = new Map(base.map((f) => [f.path, f]));
+  for (const raw of input.deletePaths) {
+    if (raw === 'SKILL.md') throw new InputError('SKILL.md cannot be deleted; every skill needs one.');
+    if (!next.delete(raw)) throw new InputError(`There is no file at ${raw} to delete.`);
+  }
+  const changedPaths: string[] = [...input.deletePaths];
+  for (const [path, bytes] of writes) {
+    const entry = { path, sha256: sha256(bytes), size: bytes.byteLength };
+    if (next.get(path)?.sha256 !== entry.sha256) changedPaths.push(path);
+    next.set(path, entry);
+  }
+  const manifest = [...next.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  if (manifest.length > MAX_FILES) throw new InputError(`A skill can hold at most ${MAX_FILES} files.`);
+  if (manifest.reduce((n, f) => n + f.size, 0) > MAX_ARCHIVE_BYTES) throw new InputError('The skill would be larger than 30 MB.');
+
+  // SKILL.md must stay valid and keep the skill's name.
+  let meta: SkillMeta | null = null;
+  const skillMd = writes.get('SKILL.md');
+  if (skillMd) {
+    try {
+      meta = readSkillMeta([{ path: 'SKILL.md', content: skillMd }]);
+    } catch (err) {
+      if (err instanceof ImportError) throw new InputError(err.message);
+      throw err;
+    }
+    if (meta.name !== name) throw new InputError(`The name in SKILL.md is "${meta.name}" but this skill is "${name}". They must match.`);
+  } else if (!skill) {
+    throw new InputError(`There is no skill named ${name}. To create it, include a SKILL.md with name and description front matter.`);
+  }
+
+  if (skill && sameManifest(base, manifest)) {
+    return { skillId: skill.id, name, version: null, basedOn, changedPaths: [] };
+  }
+
+  const findings = await scanFiles([...writes].map(([path, content]) => ({ path, content })));
+  if (findings.length > 0) {
+    const where = findings.map((f) => `${f.path}${f.line ? ` line ${f.line}` : ''} (${f.message})`).join('; ');
+    throw new RefusedError(`This change was not stored because it appears to contain secrets: ${where}. Remove them and try again.`);
+  }
+
+  const skillId =
+    skill?.id ??
+    (
+      await db.query<{ id: string }>('insert into skills (org_id, name, description, owner_user_id) values ($1, $2, $3, $4) returning id', [
+        ctx.orgId,
+        name,
+        meta!.description,
+        ctx.userId,
+      ])
+    ).rows[0]!.id;
+
+  for (const [, bytes] of writes) {
+    await db.query('insert into blobs (org_id, sha256, size, content) values ($1, $2, $3, $4) on conflict do nothing', [
+      ctx.orgId,
+      sha256(bytes),
+      bytes.byteLength,
+      Buffer.from(bytes),
+    ]);
+  }
+  const version = await createVersion(db, ctx, skillId, manifest, message, null);
+
+  await audit(db, {
+    orgId: ctx.orgId,
+    actorUserId: ctx.userId,
+    action: 'version.proposed',
+    targetType: 'skill',
+    targetId: skillId,
+    source: ctx.source,
+    detail: { skill: name, version: version.number, files_changed: changedPaths.length, ...(ctx.via ? { assistant: ctx.via } : {}) },
+  });
+  return { skillId, name, version: version.number, basedOn, changedPaths };
+}
+
+export async function skillIdByName(db: Db, name: string): Promise<string | null> {
+  return (await db.query<{ id: string }>('select id from skills where name = $1', [name])).rows[0]?.id ?? null;
+}
+
+/** Assistants' reads are recorded; a person browsing in the web app is not. */
+export async function recordRead(db: Db, ctx: Ctx, skillId: string, name: string, version: number, path?: string): Promise<void> {
+  await audit(db, {
+    orgId: ctx.orgId,
+    actorUserId: ctx.userId,
+    action: path ? 'skill.file_read' : 'skill.read',
+    targetType: 'skill',
+    targetId: skillId,
+    source: ctx.source,
+    detail: { skill: name, version, ...(path ? { path } : {}), ...(ctx.via ? { assistant: ctx.via } : {}) },
+  });
 }
 
 // --------------------------------------------------------------- review
@@ -397,6 +552,23 @@ export async function listSkills(db: Db) {
   return r.rows;
 }
 
+interface VersionRow {
+  id: string;
+  number: number;
+  message: string;
+  created_at: string;
+  file_count: number;
+  total_bytes: string;
+  status: 'pending' | 'approved' | 'rejected' | 'superseded';
+  rollback_of: number | null;
+  author_user_id: string | null;
+  author: string | null;
+  reviewer: string | null;
+  reviewed_at: string | null;
+  review_note: string;
+  warnings: number;
+}
+
 export async function getSkill(db: Db, skillId: string, versionNumber?: number) {
   const skill = (
     await db.query(
@@ -412,7 +584,7 @@ export async function getSkill(db: Db, skillId: string, versionNumber?: number) 
   if (!skill) return null;
 
   const versions = (
-    await db.query<{ id: string; number: number }>(
+    await db.query<VersionRow>(
       `select v.id, v.number, v.message, v.created_at, v.file_count, v.total_bytes, v.status, v.rollback_of,
               v.author_user_id, u.display_name as author,
               r.display_name as reviewer, v.reviewed_at, v.review_note,

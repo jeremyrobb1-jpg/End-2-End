@@ -1,0 +1,238 @@
+import { useState } from 'react';
+import { type Me, deleteJson, formatWhen, useJson } from './api';
+
+interface Connection {
+  id: string;
+  assistant: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+const CAN = [
+  'List the skills you can see and read their files',
+  'Propose a change or a new skill, which waits in Reviews for a person to approve',
+];
+const CANNOT = ['Publish, approve or reject anything', 'Change people, roles or settings', 'See another organization\'s skills'];
+
+/** Shown when an assistant sends the person here to approve a connection. No app frame: one decision, nothing else. */
+export function ConnectApproval({ me }: { me: Me }) {
+  const request = new URLSearchParams(window.location.search).get('request') ?? '';
+  const pending = useJson<{ clientName: string; redirectHost: string }>(`/api/connect/${encodeURIComponent(request)}`);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function answer(approve: boolean) {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/connect/${encodeURIComponent(request)}/${approve ? 'approve' : 'deny'}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const body = (await res.json()) as { redirect?: string; error?: string };
+      if (!res.ok || !body.redirect) throw new Error(body.error ?? 'The request could not be completed.');
+      window.location.assign(body.redirect);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  if (pending.state === 'loading') return <p className="state">Loading…</p>;
+  if (pending.state === 'error') {
+    return (
+      <main className="auth">
+        <p className="wordmark auth-mark">end2end</p>
+        <h1>This request has expired</h1>
+        <p className="auth-lead">Connection requests last ten minutes. Go back to your assistant and start the connection again.</p>
+      </main>
+    );
+  }
+  const { clientName, redirectHost } = pending.data;
+  return (
+    <main className="auth wide">
+      <p className="wordmark auth-mark">end2end</p>
+      <h1>Connect {clientName}?</h1>
+      <p className="auth-lead">
+        {clientName} is asking to use end2end as {me.user.display_name} in {me.org.name}. You will be sent back to {redirectHost}.
+      </p>
+      <div className="form">
+        <h2 className="list-head">It will be able to</h2>
+        <ul className="plain-list">
+          {CAN.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        <h2 className="list-head">It will not be able to</h2>
+        <ul className="plain-list">
+          {CANNOT.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <p className="actions">
+          <button type="button" className="button secondary" disabled={busy} onClick={() => void answer(false)}>
+            Do not connect
+          </button>
+          <button type="button" className="button" disabled={busy} onClick={() => void answer(true)}>
+            Connect {clientName}
+          </button>
+        </p>
+      </div>
+      <p className="hint">You can end this connection at any time from the Assistants page.</p>
+    </main>
+  );
+}
+
+export function Assistants() {
+  const [refresh, setRefresh] = useState(0);
+  const connections = useJson<{ connections: Connection[] }>(`/api/connections?r=${refresh}`);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+  const address = `${window.location.origin}/mcp`;
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Copying is blocked in this browser. Select the address and copy it by hand.');
+    }
+  }
+
+  async function disconnect(id: string) {
+    setError('');
+    try {
+      await deleteJson(`/api/connections/${id}`);
+      setRefresh((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return (
+    <>
+      <header className="page-head">
+        <h1>Assistants</h1>
+        <p>Connect Claude or ChatGPT so they can read this library and propose changes as you.</p>
+      </header>
+
+      <section className="section" aria-labelledby="address-h">
+        <h2 id="address-h">Connector address</h2>
+        <div className="toolbar">
+          <label htmlFor="mcp-address" className="sr-only">
+            Connector address
+          </label>
+          <input id="mcp-address" className="mono address" type="text" readOnly value={address} onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" className="button secondary" onClick={() => void copy()}>
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">Assistant</th>
+              <th scope="col">How to connect</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Claude</td>
+              <td>In Claude's settings, open Connectors, add a custom connector, and paste the address. Claude then opens this site for you to approve.</td>
+            </tr>
+            <tr>
+              <td>ChatGPT</td>
+              <td>
+                In ChatGPT's settings, open Apps or Connectors and create a custom MCP connector with the address, choosing OAuth. Proposing changes
+                needs a ChatGPT plan that allows write actions for custom connectors.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section className="section" aria-labelledby="scope-h">
+        <h2 id="scope-h">What a connected assistant can do</h2>
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">Can</th>
+              <th scope="col">Cannot</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <ul className="plain-list">
+                  {CAN.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </td>
+              <td>
+                <ul className="plain-list">
+                  {CANNOT.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="hint center">An assistant acts with your role. Everything it reads or proposes is recorded in Activity.</p>
+      </section>
+
+      <section className="section" aria-labelledby="mine-h">
+        <h2 id="mine-h">Your connections</h2>
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {connections.state === 'loading' ? (
+          <p className="state">Loading…</p>
+        ) : connections.state === 'error' ? (
+          <p className="state error" role="alert">
+            Could not load connections. {connections.message}
+          </p>
+        ) : connections.data.connections.length === 0 ? (
+          <div className="empty">
+            <h2>No assistants connected</h2>
+            <p>Add the connector address in Claude or ChatGPT and approve the connection when it brings you back here.</p>
+          </div>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Assistant</th>
+                <th scope="col">Connected</th>
+                <th scope="col">Last used</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {connections.data.connections.map((c) => (
+                <tr key={c.id}>
+                  <td>{c.assistant}</td>
+                  <td className="muted nowrap">{formatWhen(c.created_at)}</td>
+                  <td className="muted nowrap">{c.last_used_at ? formatWhen(c.last_used_at) : 'Not yet'}</td>
+                  <td>
+                    <button type="button" className="link danger" onClick={() => void disconnect(c.id)}>
+                      Disconnect
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </>
+  );
+}

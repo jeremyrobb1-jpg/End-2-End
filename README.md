@@ -2,7 +2,7 @@
 
 One library for a company's AI skills across Claude and ChatGPT: real skill folders, versioned, reviewed, and audited.
 
-Status: build step 4 of 5 (versions and review). Sign-in is a single master admin with a password; Microsoft SSO replaces it before go-live.
+Status: all five build steps are in place. Before go-live: Microsoft sign-in, a least-privilege database role, and a paid database plan. Sign-in is a single master admin with a password; Microsoft SSO replaces it before go-live.
 
 ## What exists
 
@@ -19,7 +19,10 @@ Status: build step 4 of 5 (versions and review). Sign-in is a single master admi
 - Diff: file-level and line-level comparison between any two versions.
 - Rollback: proposes a new version holding an earlier approved version's files; it goes through review like any change.
 - People: an admin adds members with a starting password, changes roles, and removes members (which signs them out everywhere). The last admin cannot be demoted or removed.
-- Screens: Library, Skill, Reviews, People, Activity, Status.
+- Assistant connector at `/mcp` (Model Context Protocol, streamable HTTP). Claude and ChatGPT sign in per person with OAuth: dynamic client registration, PKCE, and an approval screen in this app. Tokens are stored hashed, access tokens last an hour, refresh tokens rotate. Tools: `list_skills`, `get_skill`, `read_file`, `skill_history`, `propose_change`. A proposal is always a pending version; an assistant cannot publish, and an edit that looks like it holds a secret is refused. Assistant reads and proposals are in the audit log.
+- Screens: Library, Skill, Reviews, Assistants, People, Activity, Status.
+
+The OAuth protocol handling (PKCE checks, registration, metadata, bearer checks) is the MCP SDK's; `src/server/oauth.ts` only supplies storage. `PUBLIC_URL` sets the address the connector advertises; on Render it defaults to `RENDER_EXTERNAL_URL`.
 
 ### Lost admin password
 

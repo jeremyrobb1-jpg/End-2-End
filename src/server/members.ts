@@ -142,6 +142,7 @@ export async function removeMember(session: Session, memberId: string): Promise<
     // Signed out everywhere at once, and the password stops working.
     await withSystem(async (db) => {
       await db.query('delete from sessions where user_id = $1 and org_id = $2', [memberId, session.orgId]);
+      await db.query('delete from oauth_grants where user_id = $1 and org_id = $2', [memberId, session.orgId]);
       const left = await db.query('select 1 from memberships where user_id = $1 limit 1', [memberId]);
       if (left.rowCount === 0) await db.query('delete from user_credentials where user_id = $1', [memberId]);
     });

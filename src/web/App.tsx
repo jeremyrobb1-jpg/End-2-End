@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { Assistants, ConnectApproval } from './Assistants';
 import { Setup, SignIn } from './Auth';
 import { Library } from './Library';
 import { People, Reviews } from './People';
@@ -29,6 +30,11 @@ const ACTION_LABEL: Record<string, string> = {
   'member.role_changed': 'Member role changed',
   'member.removed': 'Member removed',
   'org.review_rule_changed': 'Review rule changed',
+  'version.proposed': 'Change proposed',
+  'skill.read': 'Skill read',
+  'skill.file_read': 'File read',
+  'assistant.connected': 'Assistant connected',
+  'assistant.disconnected': 'Assistant disconnected',
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -199,6 +205,7 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
               Reviews
               {waiting > 0 ? <span className="count-badge">{waiting}</span> : null}
             </NavLink>
+            <NavLink to="/assistants">Assistants</NavLink>
             <NavLink to="/people">People</NavLink>
             <NavLink to="/activity">Activity</NavLink>
             <NavLink to="/status">Status</NavLink>
@@ -219,6 +226,7 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           <Route path="/" element={<Library />} />
           <Route path="/skills/:id" element={<SkillPage />} />
           <Route path="/reviews" element={<Reviews />} />
+          <Route path="/assistants" element={<Assistants />} />
           <Route path="/people" element={<People me={me} />} />
           <Route path="/activity" element={<Activity />} />
           <Route path="/status" element={<Status />} />
@@ -231,7 +239,8 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
 
 function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
   const me = useJson<Me>('/api/me');
-  return <Gate result={me}>{(data) => <Frame me={data} onSignedOut={onSignedOut} />}</Gate>;
+  const approving = useLocation().pathname === '/connect';
+  return <Gate result={me}>{(data) => (approving ? <ConnectApproval me={data} /> : <Frame me={data} onSignedOut={onSignedOut} />)}</Gate>;
 }
 
 export function App() {

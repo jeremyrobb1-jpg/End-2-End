@@ -1034,3 +1034,40 @@ button.link.danger {
   display: block;
   font-weight: 400;
 }
+
+/* ---------------------------------------------------------- assistants */
+
+.auth.wide {
+  max-width: 480px;
+}
+
+.list-head {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.plain-list {
+  margin: 0 0 20px;
+  padding-left: 20px;
+}
+
+td .plain-list {
+  margin-bottom: 0;
+}
+
+.plain-list li + li {
+  margin-top: 4px;
+}
+
+.form .actions {
+  justify-content: flex-end;
+}
+
+.auth > .hint {
+  margin-top: 16px;
+}
+
+.toolbar input.address {
+  width: 420px;
+}

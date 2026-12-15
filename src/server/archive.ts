@@ -18,7 +18,8 @@ export interface SkillFile {
 const NOISE_SEGMENTS = new Set(['__MACOSX', '.git']);
 const NOISE_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
 
-function normalizePath(raw: string): string | null {
+/** Returns a clean relative path, null for entries to skip, and throws on anything unsafe. */
+export function normalizePath(raw: string): string | null {
   const p = raw.replace(/\\/g, '/');
   if (p.endsWith('/')) return null; // directory entry
   if (p.includes('\0') || p.startsWith('/') || /^[a-zA-Z]:/.test(p)) {
