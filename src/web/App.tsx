@@ -7,7 +7,8 @@ import { Setup, SignIn } from './Auth';
 import { Library } from './Library';
 import { People, Reviews } from './People';
 import { SkillPage } from './SkillPage';
-import { type AuthState, type Health, type Loaded, type Me, type Review, postJson, useJson } from './api';
+import { Vendors } from './Vendors';
+import { type Attention, type AuthState, type Health, type Loaded, type Me, type Review, postJson, useJson } from './api';
 
 const ROLE_LABEL: Record<string, string> = {
   admin: 'Admin',
@@ -110,7 +111,10 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   const inLibrary = pathname === '/' || pathname.startsWith('/skills/');
   // Re-count on every navigation so the number drops as soon as a review is done.
   const reviews = useJson<{ reviews: Review[] }>(`/api/reviews?at=${encodeURIComponent(pathname + search)}`);
-  const waiting = reviews.state === 'ready' ? reviews.data.reviews.length : 0;
+  const attention = useJson<Attention>(`/api/attention?at=${encodeURIComponent(pathname + search)}`);
+  const waiting =
+    (reviews.state === 'ready' ? reviews.data.reviews.length : 0) +
+    (attention.state === 'ready' ? attention.data.deployments.length + attention.data.runs.length : 0);
   async function signOut() {
     await postJson('/api/auth/logout', {}).catch(() => {});
     onSignedOut();
@@ -131,9 +135,9 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
               {waiting > 0 ? <span className="count-badge">{waiting}</span> : null}
             </NavLink>
             <NavLink to="/assistants">Assistants</NavLink>
+            <NavLink to="/vendors">Vendors</NavLink>
             <NavLink to="/people">People</NavLink>
             <NavLink to="/activity">Activity</NavLink>
-            <NavLink to="/status">Status</NavLink>
           </nav>
           <div className="whoami">
             <div>
@@ -154,6 +158,7 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           <Route path="/skills/:id" element={<SkillPage />} />
           <Route path="/reviews" element={<Reviews />} />
           <Route path="/assistants" element={<Assistants me={me} />} />
+          <Route path="/vendors" element={<Vendors me={me} />} />
           <Route path="/account" element={<Account me={me} />} />
           <Route path="/people" element={<People me={me} />} />
           <Route path="/activity" element={<Activity me={me} />} />
@@ -161,6 +166,9 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
+      <footer className="footer">
+        <Link to="/status">System status</Link>
+      </footer>
     </>
   );
 }

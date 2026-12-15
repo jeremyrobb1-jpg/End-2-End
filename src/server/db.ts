@@ -60,6 +60,17 @@ export function withSystem<T>(fn: (db: Db) => Promise<T>): Promise<T> {
   });
 }
 
+/**
+ * Background work for one organization, with no person behind it: scheduled
+ * drift checks, recording a finished test run. Never reachable from a request.
+ */
+export function withOrgJob<T>(orgId: string, fn: (db: Db) => Promise<T>): Promise<T> {
+  return inTransaction(async (db) => {
+    await db.query("select set_config('app.org_id', $1, true)", [orgId]);
+    return fn(db);
+  });
+}
+
 export interface AuditInput {
   orgId: string;
   actorUserId: string | null;

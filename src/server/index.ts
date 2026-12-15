@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { createApp } from './app.js';
 import { isolationStatus } from './db.js';
+import { startScheduler } from './scheduler.js';
 import { createServer } from './server.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,3 +35,5 @@ const publicUrl = process.env.PUBLIC_URL ?? process.env.RENDER_EXTERNAL_URL ?? `
 createServer(app, publicUrl).listen(port, '0.0.0.0', () => {
   console.log(`end2end listening on :${port}, public address ${publicUrl}`);
 });
+
+startScheduler();

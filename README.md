@@ -24,7 +24,14 @@ Status: all five build steps are in place. Before go-live: Microsoft sign-in, a 
 - Several organizations: one account can belong to many organizations with a different role in each, switch between them, and start a new one (for example one per client). Organizations share nothing.
 - Connections: outside systems a skill depends on are described once per organization and attached to skills; the skill page and the assistant's `get_skill` tool both list what must be connected first.
 - Auditor exports: the activity log (filterable by text, source and date) and each skill's review trail download as CSV. The review trail carries a SHA-256 fingerprint of every version's exact files, so an approval can be tied to what was approved. Exports are admin-only where they cover the whole log, and are themselves recorded.
-- Screens: Library, Skill, Reviews, Assistants, People, Activity, Account, Status.
+- Vendor accounts: an admin connects the organization's own Anthropic and OpenAI API keys. A key is checked against the vendor before it is stored, stored encrypted with AES-256-GCM under `SECRETS_KEY` (which lives in the environment, never the database), and never returned; only its last four characters are shown.
+- Deploy: an admin or maintainer pushes a skill's published version to a vendor's API skill library (Anthropic `POST /v1/skills` and `/versions`; OpenAI the same, plus moving the default version). Optionally every approval deploys on its own. This does not reach the skills list inside the Claude or ChatGPT chat apps; neither vendor has an API for that.
+- Drift: every six hours, and on "Check now", each deployment is compared with what the vendor holds. A skill changed or deleted at the vendor is flagged in Reviews and can be restored from the skill page. A vendor outage is not treated as drift.
+- Tests: a saved request per skill with phrases the answer must and must not contain and a golden answer. A run gives the model the skill's text files as instructions (scripts are read, not executed), applies the phrase rules, then has a judge model compare the answer with the golden one. Results are pass, changed, failed, no golden answer yet, or could not run; an unclear judge verdict is never a pass.
+- New models: when a vendor lists a model in a family the organization already tests against, every saved test runs on it and anything that changed lands in Reviews.
+- Screens: Library, Skill, Reviews, Assistants, Vendors, People, Activity, Account, Status.
+
+The vendor calls in `src/server/vendors.ts` follow the vendors' API references and are covered by tests against a stand-in (`tests/fake-vendors.ts`). They have not yet been run against the live vendor APIs.
 
 The OAuth protocol handling (PKCE checks, registration, metadata, bearer checks) is the MCP SDK's; `src/server/oauth.ts` only supplies storage. `PUBLIC_URL` sets the address the connector advertises; on Render it defaults to `RENDER_EXTERNAL_URL`.
 
@@ -47,6 +54,7 @@ Every org-owned table must have an `org_id` column, `enable` and `force` row lev
 ```
 npm ci
 export DATABASE_URL=postgres://USER:PASS@localhost:5432/end2end_dev   # role must not be a superuser
+export SECRETS_KEY=...   # any long random string; without it the Vendors screen is switched off
 npm run build && npm start
 ```
 

@@ -27,7 +27,32 @@ import {
   setSkillConnections,
   updateConnection,
 } from './connections.js';
+import {
+  checkDrift,
+  connectVendor,
+  deployAfterApproval,
+  deploySkill,
+  deploymentsForSkill,
+  deploymentsNeedingAttention,
+  disconnectVendor,
+  listVendorAccounts,
+  updateVendorSettings,
+} from './deploy.js';
+import {
+  acceptAsGolden,
+  acknowledgeRun,
+  checkForNewModels,
+  createTest,
+  deleteTest,
+  listTests,
+  runsNeedingAttention,
+  startRuns,
+  updateTest,
+} from './evals.js';
 import { activityCsv, listActivity, readFilter, reviewTrailCsv } from './reports.js';
+import { inBackground } from './background.js';
+import { secretsAvailable } from './secrets.js';
+import { VENDORS, isVendor } from './vendors.js';
 import { isolationStatus, pool, withTenant } from './db.js';
 import { scanFiles } from './scan.js';
 import { answerRequest, endConnection, getPendingRequest, listConnections } from './oauth.js';
@@ -380,6 +405,7 @@ export function createApp() {
       return {
         ...d,
         connections: await connectionsForSkill(db, id),
+        deployments: await deploymentsForSkill(db, id),
         canEdit: role === 'admin' || role === 'maintainer',
         canPropose: role !== 'viewer',
         canReview: role === 'admin' || role === 'maintainer',
@@ -439,6 +465,126 @@ export function createApp() {
     });
   });
 
+  // ------------------------------------------- vendors, deploys, tests
+
+  app.get('/api/vendors', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const accounts = await withTenant(userId, orgId, (db) => listVendorAccounts(db));
+    return c.json({ available: secretsAvailable(), vendors: VENDORS, accounts });
+  });
+
+  app.put('/api/vendors/:vendor/key', async (c) => {
+    const vendor = c.req.param('vendor');
+    if (!isVendor(vendor)) return c.json({ error: 'not found' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const models = await connectVendor(c.get('session'), vendor, body.apiKey);
+    return c.json({ models });
+  });
+
+  app.patch('/api/vendors/:vendor', async (c) => {
+    const vendor = c.req.param('vendor');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!isVendor(vendor) || !(await updateVendorSettings(c.get('session'), vendor, body))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/vendors/:vendor', async (c) => {
+    const vendor = c.req.param('vendor');
+    if (!isVendor(vendor) || !(await disconnectVendor(c.get('session'), vendor))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  // "Check now": the same work the background checker does every few hours, for this organization.
+  app.post('/api/vendors/check', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const vendors = await withTenant(userId, orgId, async (db, role) => {
+      if (role !== 'admin' && role !== 'maintainer') return null;
+      return (await listVendorAccounts(db)).map((a) => a.vendor as string);
+    });
+    if (!vendors) return c.json({ error: 'Only admins and maintainers can run the check.' }, 403);
+    const drifted = await checkDrift(orgId);
+    const tested: string[] = [];
+    for (const v of vendors) if (isVendor(v)) tested.push(...(await checkForNewModels(orgId, v)));
+    return c.json({ drifted, newModelsTested: tested });
+  });
+
+  app.get('/api/attention', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json(
+      await withTenant(userId, orgId, async (db) => ({
+        deployments: await deploymentsNeedingAttention(db),
+        runs: await runsNeedingAttention(db),
+      })),
+    );
+  });
+
+  app.post('/api/skills/:id/deploy', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!UUID.test(id) || !isVendor(body.vendor)) return c.json({ error: 'not found' }, 404);
+    const allowed = await withTenant(userId, orgId, async (_db, role) => role === 'admin' || role === 'maintainer');
+    if (!allowed) return c.json({ error: 'Only admins and maintainers can deploy.' }, 403);
+    const out = await deploySkill(orgId, userId, id, body.vendor);
+    return out ? c.json(out) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.get('/api/skills/:id/tests', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    if (!UUID.test(id)) return c.json({ error: 'not found' }, 404);
+    return c.json(await withTenant(userId, orgId, (db) => listTests(db, id)));
+  });
+
+  app.post('/api/skills/:id/tests', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const made = UUID.test(id) ? await createTest(c.get('session'), id, body) : null;
+    return made ? c.json({ id: made }, 201) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.post('/api/skills/:id/tests/run', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!UUID.test(id) || !isVendor(body.vendor) || typeof body.model !== 'string') return c.json({ error: 'Choose a vendor and a model.' }, 400);
+    const version = body.version === undefined || body.version === null ? undefined : Number(body.version);
+    if (version !== undefined && (!Number.isInteger(version) || version < 1)) return c.json({ error: 'Choose a valid version.' }, 400);
+    const vendor = body.vendor;
+    const model = body.model;
+    const problem = await withTenant(userId, orgId, async (db, role) => {
+      if (role === 'viewer') return 'Your role cannot run tests.';
+      const account = (await listVendorAccounts(db)).find((a) => a.vendor === vendor);
+      if (!account) return 'Connect that vendor on the Vendors page first.';
+      if (!(account.seen_models as string[]).includes(model)) return 'That model is not one this vendor offers.';
+      return null;
+    });
+    if (problem) return c.json({ error: problem }, 403);
+    const runs = await startRuns(orgId, userId, id, vendor, model, 'manual', { version });
+    return runs ? c.json({ runs }, 202) : c.json({ error: 'not found' }, 404);
+  });
+
+  app.patch('/api/tests/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!UUID.test(id) || !(await updateTest(c.get('session'), id, body))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/tests/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!UUID.test(id) || !(await deleteTest(c.get('session'), id))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/runs/:id/:action', async (c) => {
+    const id = c.req.param('id');
+    const action = c.req.param('action');
+    if (!UUID.test(id) || (action !== 'accept' && action !== 'acknowledge')) return c.json({ error: 'not found' }, 404);
+    const done = action === 'accept' ? await acceptAsGolden(c.get('session'), id) : await acknowledgeRun(c.get('session'), id);
+    return done ? c.json({ ok: true }) : c.json({ error: 'not found' }, 404);
+  });
+
   app.get('/api/skills/:id/diff', async (c) => {
     const { userId, orgId } = c.get('session');
     const id = c.req.param('id');
@@ -460,7 +606,10 @@ export function createApp() {
 
     if (action === 'approve' || action === 'reject') {
       const found = await withTenant(userId, orgId, (db, role) => reviewVersion(db, ctx, role, id, n, action, body.note));
-      return found ? c.json({ ok: true }) : c.json({ error: 'not found' }, 404);
+      if (!found) return c.json({ error: 'not found' }, 404);
+      // Publishing can push to vendors on its own; that runs after the answer is sent.
+      if (action === 'approve') inBackground(deployAfterApproval(orgId, id));
+      return c.json({ ok: true });
     }
     if (action === 'rollback') {
       const version = await withTenant(userId, orgId, (db, role) => proposeRollback(db, ctx, role, id, n));

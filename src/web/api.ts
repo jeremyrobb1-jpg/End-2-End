@@ -91,6 +91,7 @@ export interface SkillDetail {
   files: { path: string; size: number; sha256: string }[];
   findings: Finding[];
   connections: CatalogConnection[];
+  deployments: Deployment[];
   canEdit: boolean;
   canPropose: boolean;
   canReview: boolean;
@@ -142,6 +143,105 @@ export interface CatalogConnection {
   notes: string;
   skills?: number;
 }
+
+export type Vendor = 'anthropic' | 'openai';
+export const VENDOR_LABEL: Record<Vendor, string> = { anthropic: 'Claude (Anthropic API)', openai: 'ChatGPT (OpenAI API)' };
+
+export interface VendorAccount {
+  vendor: Vendor;
+  key_hint: string;
+  auto_deploy: boolean;
+  auto_test_new: boolean;
+  tracked_models: string[];
+  judge_model: string | null;
+  seen_models: string[];
+  last_checked_at: string | null;
+  last_error: string | null;
+  updated_at: string;
+}
+
+export interface VendorList {
+  available: boolean;
+  vendors: Vendor[];
+  accounts: VendorAccount[];
+}
+
+export type DeployState = 'in_sync' | 'drifted' | 'missing' | 'error';
+
+export interface Deployment {
+  vendor: Vendor;
+  deployed_version: number;
+  published_version: number | null;
+  state: DeployState;
+  detail: string;
+  deployed_at: string;
+  checked_at: string;
+}
+
+export interface SkillTest {
+  id: string;
+  name: string;
+  prompt: string;
+  must_include: string[];
+  must_not_include: string[];
+  golden: string | null;
+  created_at: string;
+  created_by: string | null;
+}
+
+export type RunStatus = 'running' | 'pass' | 'changed' | 'failed' | 'no_golden' | 'error';
+
+export interface TestRun {
+  id: string;
+  test_id: string;
+  vendor: Vendor;
+  model: string;
+  skill_version: number;
+  trigger: 'manual' | 'new_model' | 'new_version';
+  status: RunStatus;
+  output: string | null;
+  differences: string[];
+  error: string | null;
+  acknowledged: boolean;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface Attention {
+  deployments: {
+    skill_id: string;
+    name: string;
+    vendor: Vendor;
+    state: DeployState;
+    detail: string;
+    deployed_version: number;
+    published_version: number | null;
+    checked_at: string;
+  }[];
+  runs: {
+    id: string;
+    vendor: Vendor;
+    model: string;
+    status: RunStatus;
+    trigger: string;
+    differences: string[];
+    error: string | null;
+    skill_version: number;
+    finished_at: string | null;
+    test: string;
+    skill_id: string;
+    skill: string;
+  }[];
+}
+
+export const RUN_LABEL: Record<RunStatus, { label: string; tone: string }> = {
+  running: { label: 'Running', tone: 'muted' },
+  pass: { label: 'Pass', tone: 'pass' },
+  changed: { label: 'Changed', tone: 'waiting' },
+  failed: { label: 'Failed', tone: 'fail' },
+  no_golden: { label: 'No golden answer yet', tone: 'muted' },
+  error: { label: 'Could not run', tone: 'fail' },
+};
 
 export interface AuditEvent {
   id: string;
@@ -199,6 +299,13 @@ async function errorFrom(res: Response): Promise<Error> {
 async function sendJson(method: string, url: string, body: unknown): Promise<void> {
   const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) throw await errorFrom(res);
+}
+
+/** Like postJson, for the few calls whose answer the page needs. */
+export async function sendForJson<T>(method: string, url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw await errorFrom(res);
+  return (await res.json()) as T;
 }
 
 export const postJson = (url: string, body: unknown) => sendJson('POST', url, body);

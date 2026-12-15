@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type Me, type Member, type Review, type Team, deleteJson, formatWhen, patchJson, postJson, useJson } from './api';
+import { type Attention, type Me, type Member, RUN_LABEL, type Review, type Team, VENDOR_LABEL, deleteJson, formatWhen, patchJson, postJson, useJson } from './api';
 
 const ROLES = [
   { value: 'admin', label: 'Admin', can: 'Everything, including people and settings' },
@@ -431,56 +431,167 @@ export function People({ me }: { me: Me }) {
   );
 }
 
+const ATTENTION_DEPLOY: Record<string, string> = {
+  drifted: 'Changed at the vendor',
+  missing: 'Deleted at the vendor',
+  error: 'Last deploy failed',
+  in_sync: 'Behind the published version',
+};
+
 export function Reviews() {
+  const [refresh, setRefresh] = useState(0);
   const reviews = useJson<{ reviews: Review[] }>('/api/reviews');
+  const attention = useJson<Attention>(`/api/attention?r=${refresh}`);
+  const [error, setError] = useState('');
+  const deployments = attention.state === 'ready' ? attention.data.deployments : [];
+  const runs = attention.state === 'ready' ? attention.data.runs : [];
+
+  async function dismiss(id: string) {
+    setError('');
+    try {
+      await postJson(`/api/runs/${id}/acknowledge`, {});
+      setRefresh((n) => n + 1);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   return (
     <>
       <header className="page-head">
         <h1>Reviews</h1>
-        <p>Versions waiting for an admin or maintainer to approve or reject. Nothing here is published yet.</p>
+        <p>Everything waiting on a person: versions to approve, skills changed at a vendor, and tests whose answers moved.</p>
       </header>
-      {reviews.state === 'loading' ? (
-        <p className="state">Loading…</p>
-      ) : reviews.state === 'error' ? (
-        <p className="state error" role="alert">
-          Could not load reviews. {reviews.message}
-        </p>
-      ) : reviews.data.reviews.length === 0 ? (
-        <div className="empty">
-          <h2>Nothing to review</h2>
-          <p>Every imported version has been approved or rejected.</p>
-        </div>
-      ) : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th scope="col">Skill</th>
-              <th scope="col">Proposed version</th>
-              <th scope="col">Replaces</th>
-              <th scope="col">Proposed by</th>
-              <th scope="col">When</th>
-              <th scope="col">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {reviews.data.reviews.map((r) => (
-              <tr key={`${r.skill_id}:${r.number}`}>
-                <td className="mono">{r.name}</td>
-                <td>
-                  Version {r.number}
-                  <span className="sub">{r.message}</span>
-                </td>
-                <td>{r.published_version ? `Version ${r.published_version}` : <span className="muted">Nothing published yet</span>}</td>
-                <td>{r.author ?? <span className="muted">Unknown</span>}</td>
-                <td className="muted nowrap">{formatWhen(r.created_at)}</td>
-                <td>
-                  <Link to={`/skills/${r.skill_id}?tab=changes&from=${r.published_version ?? 0}&to=${r.number}`}>Review</Link>
-                </td>
+      <section aria-labelledby="rv-versions">
+        <h2 id="rv-versions" className="section-title">
+          Versions to review
+        </h2>
+        {reviews.state === 'loading' ? (
+          <p className="state">Loading…</p>
+        ) : reviews.state === 'error' ? (
+          <p className="state error" role="alert">
+            Could not load reviews. {reviews.message}
+          </p>
+        ) : reviews.data.reviews.length === 0 ? (
+          <div className="empty compact">
+            <h3>Nothing to review</h3>
+            <p>Every imported version has been approved or rejected.</p>
+          </div>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Skill</th>
+                <th scope="col">Proposed version</th>
+                <th scope="col">Replaces</th>
+                <th scope="col">Proposed by</th>
+                <th scope="col">When</th>
+                <th scope="col">Action</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+            </thead>
+            <tbody>
+              {reviews.data.reviews.map((r) => (
+                <tr key={`${r.skill_id}:${r.number}`}>
+                  <td className="mono">{r.name}</td>
+                  <td>
+                    Version {r.number}
+                    <span className="sub">{r.message}</span>
+                  </td>
+                  <td>{r.published_version ? `Version ${r.published_version}` : <span className="muted">Nothing published yet</span>}</td>
+                  <td>{r.author ?? <span className="muted">Unknown</span>}</td>
+                  <td className="muted nowrap">{formatWhen(r.created_at)}</td>
+                  <td>
+                    <Link to={`/skills/${r.skill_id}?tab=changes&from=${r.published_version ?? 0}&to=${r.number}`}>Review</Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      {deployments.length > 0 ? (
+        <section className="section" aria-labelledby="rv-deploy">
+          <h2 id="rv-deploy">Deployments out of step</h2>
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Skill</th>
+                <th scope="col">Vendor</th>
+                <th scope="col">Problem</th>
+                <th scope="col">Deployed</th>
+                <th scope="col">Published</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {deployments.map((d) => (
+                <tr key={`${d.skill_id}:${d.vendor}`}>
+                  <td className="mono nowrap">{d.name}</td>
+                  <td>{VENDOR_LABEL[d.vendor]}</td>
+                  <td className={d.state === 'in_sync' ? 'waiting' : 'fail'}>
+                    {ATTENTION_DEPLOY[d.state]}
+                    {d.detail ? <span className="sub">{d.detail}</span> : null}
+                  </td>
+                  <td className="nowrap">Version {d.deployed_version}</td>
+                  <td className="nowrap">{d.published_version ? `Version ${d.published_version}` : <span className="muted">Nothing</span>}</td>
+                  <td>
+                    <Link to={`/skills/${d.skill_id}?tab=versions`}>Open</Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
+
+      {runs.length > 0 ? (
+        <section className="section" aria-labelledby="rv-tests">
+          <h2 id="rv-tests">Test results to look at</h2>
+          {error ? (
+            <p className="form-error narrow" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Skill</th>
+                <th scope="col">Test</th>
+                <th scope="col">Model</th>
+                <th scope="col">Result</th>
+                <th scope="col">When</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((r) => (
+                <tr key={r.id}>
+                  <td className="mono">{r.skill}</td>
+                  <td>{r.test}</td>
+                  <td>
+                    <span className="mono">{r.model}</span>
+                    {r.trigger === 'new_model' ? <span className="sub">Newly released</span> : null}
+                  </td>
+                  <td className={RUN_LABEL[r.status].tone}>
+                    {RUN_LABEL[r.status].label}
+                    <span className="sub">{r.error ?? r.differences[0] ?? ''}</span>
+                  </td>
+                  <td className="muted nowrap">{r.finished_at ? formatWhen(r.finished_at) : ''}</td>
+                  <td>
+                    <span className="row-actions">
+                      <Link to={`/skills/${r.skill_id}?tab=tests`}>Open</Link>
+                      <button type="button" className="link" onClick={() => void dismiss(r.id)}>
+                        Dismiss
+                      </button>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ) : null}
     </>
   );
 }

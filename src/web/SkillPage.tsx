@@ -2,15 +2,19 @@ import { type FormEvent, useEffect, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import remarkGfm from 'remark-gfm';
+import { Tests } from './Tests';
 import {
   type CatalogConnection,
+  type DeployState,
   type FileView,
   type Member,
   type SkillDetail,
   type Team,
+  type VendorList,
   type VersionDiff,
   type VersionStatus,
   STATUS_LABEL,
+  VENDOR_LABEL,
   formatBytes,
   formatWhen,
   patchJson,
@@ -19,7 +23,7 @@ import {
   useJson,
 } from './api';
 
-type Tab = 'instructions' | 'files' | 'changes' | 'versions' | 'settings';
+type Tab = 'instructions' | 'files' | 'changes' | 'versions' | 'tests' | 'settings';
 type Version = SkillDetail['versions'][number];
 
 const FRONT_MATTER = /^﻿?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
@@ -424,6 +428,115 @@ function Versions({ detail, onCompare, onDone }: { detail: SkillDetail; onCompar
   );
 }
 
+// ----------------------------------------------------------- deployments
+
+const DEPLOY_STATE: Record<DeployState, { label: string; tone: string }> = {
+  in_sync: { label: 'In sync', tone: 'pass' },
+  drifted: { label: 'Changed at the vendor', tone: 'fail' },
+  missing: { label: 'Deleted at the vendor', tone: 'fail' },
+  error: { label: 'Last deploy failed', tone: 'fail' },
+};
+
+function Deployments({ detail, onDone }: { detail: SkillDetail; onDone: () => void }) {
+  const vendors = useJson<VendorList>('/api/vendors');
+  const [busy, setBusy] = useState('');
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const published = detail.skill.published_version;
+  if (vendors.state !== 'ready' || !vendors.data.available) return null;
+  const accounts = vendors.data.accounts;
+
+  async function deploy(vendor: string, label: string) {
+    setBusy(vendor);
+    setNote(null);
+    try {
+      await postJson(`/api/skills/${detail.skill.id}/deploy`, { vendor });
+      setNote({ ok: true, text: `Version ${published} is now deployed to ${label}.` });
+    } catch (err) {
+      setNote({ ok: false, text: (err as Error).message });
+    } finally {
+      setBusy('');
+      onDone();
+    }
+  }
+
+  return (
+    <section className="section" aria-labelledby="deploy-h">
+      <h2 id="deploy-h">Deployed to vendors</h2>
+      {accounts.length === 0 ? (
+        <p className="hint center">
+          No vendor account is connected. An admin can connect one on the <Link to="/vendors">Vendors page</Link>.
+        </p>
+      ) : (
+        <>
+          {note ? (
+            <p className={`${note.ok ? 'form-ok' : 'form-error'} narrow`} role={note.ok ? 'status' : 'alert'}>
+              {note.text}
+            </p>
+          ) : null}
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Vendor</th>
+                <th scope="col">State</th>
+                <th scope="col">Deployed</th>
+                <th scope="col">Last checked</th>
+                {detail.canReview ? <th scope="col">Action</th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {accounts.map((a) => {
+                const d = detail.deployments.find((x) => x.vendor === a.vendor);
+                const behind = d && d.state === 'in_sync' && d.deployed_version !== published;
+                const state = !d ? { label: 'Not deployed', tone: 'muted' } : behind ? { label: 'Behind the published version', tone: 'waiting' } : DEPLOY_STATE[d.state];
+                return (
+                  <tr key={a.vendor}>
+                    <td>{VENDOR_LABEL[a.vendor]}</td>
+                    <td className={state.tone}>
+                      {state.label}
+                      {d?.detail ? <span className="sub">{d.detail}</span> : null}
+                    </td>
+                    <td>
+                      {d ? (
+                        <>
+                          Version {d.deployed_version}
+                          <span className="sub">{formatWhen(d.deployed_at)}</span>
+                        </>
+                      ) : (
+                        <span className="muted">Nothing</span>
+                      )}
+                    </td>
+                    <td className="muted nowrap">{d ? formatWhen(d.checked_at) : ''}</td>
+                    {detail.canReview ? (
+                      <td>
+                        {published ? (
+                          <button type="button" className="link" disabled={busy !== ''} onClick={() => void deploy(a.vendor, VENDOR_LABEL[a.vendor])}>
+                            {busy === a.vendor
+                              ? 'Deploying…'
+                              : !d
+                                ? `Deploy version ${published}`
+                                : d.state === 'in_sync' && !behind
+                                  ? 'Deploy again'
+                                  : d.state === 'drifted' || d.state === 'missing'
+                                    ? `Restore version ${published}`
+                                    : `Deploy version ${published}`}
+                          </button>
+                        ) : (
+                          <span className="muted">Approve a version first</span>
+                        )}
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="hint center">Only the published version is ever deployed. This reaches the vendor's API skill library, not the chat apps.</p>
+        </>
+      )}
+    </section>
+  );
+}
+
 // ------------------------------------------------------------- settings
 
 function Settings({ detail, onSaved }: { detail: SkillDetail; onSaved: () => void }) {
@@ -588,6 +701,7 @@ export function SkillPage() {
     { key: 'files', label: `Files (${detail.files.length})` },
     { key: 'changes', label: pending.length > 0 ? `Changes (${pending.length} to review)` : 'Changes' },
     { key: 'versions', label: `Versions (${detail.versions.length})` },
+    { key: 'tests', label: 'Tests' },
     ...(detail.canEdit ? [{ key: 'settings' as Tab, label: 'Settings' }] : []),
   ];
   const wantedTab = params.get('tab') as Tab | null;
@@ -707,8 +821,12 @@ export function SkillPage() {
           />
         ) : null}
         {tab === 'versions' ? (
-          <Versions detail={detail} onCompare={(f, t) => go('changes', { from: String(f), to: String(t) })} onDone={reload} />
+          <>
+            <Versions detail={detail} onCompare={(f, t) => go('changes', { from: String(f), to: String(t) })} onDone={reload} />
+            <Deployments detail={detail} onDone={reload} />
+          </>
         ) : null}
+        {tab === 'tests' ? <Tests detail={detail} /> : null}
         {tab === 'settings' && detail.canEdit ? (
           <>
             <Settings detail={detail} onSaved={reload} />
