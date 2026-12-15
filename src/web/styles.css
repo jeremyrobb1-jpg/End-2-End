@@ -1,0 +1,238 @@
+/* Tokens: see DESIGN.md. One theme, desktop only. */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #14171f;
+  --ink-muted: #5a6170;
+  --accent: #2f5bea;
+  --added: #1f7a4d;
+  --removed: #b3261e;
+  --notice-bg: #fff4d6;
+  --notice-ink: #5c4300;
+  --border: #dde1e7;
+  --radius: 6px;
+  --column: 1120px;
+  --sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+body {
+  margin: 0;
+  min-width: 1100px;
+}
+
+a {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------ frame */
+
+.notice {
+  margin: 0;
+  background: var(--notice-bg);
+  color: var(--notice-ink);
+  text-align: center;
+  padding: 8px 24px;
+  font-size: 14px;
+}
+
+.topbar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.topbar-inner {
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: 0 24px;
+  height: 60px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+
+.wordmark {
+  font-weight: 600;
+  font-size: 17px;
+  color: var(--ink);
+  text-decoration: none;
+  justify-self: start;
+}
+
+.nav {
+  display: flex;
+  gap: 4px;
+}
+
+.nav a {
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  color: var(--ink-muted);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.nav a:hover {
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.nav a[aria-current='page'] {
+  color: var(--accent);
+  background: #eaeffd;
+}
+
+.whoami {
+  justify-self: end;
+  text-align: right;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink-muted);
+}
+
+.whoami strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.page {
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+}
+
+.page-head {
+  text-align: center;
+  margin-bottom: 40px;
+}
+
+.page-head h1 {
+  font-size: 28px;
+  line-height: 1.25;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.page-head p {
+  margin: 0 auto;
+  max-width: 60ch;
+  color: var(--ink-muted);
+}
+
+.section {
+  margin-top: 40px;
+}
+
+.section h2 {
+  font-size: 20px;
+  line-height: 1.3;
+  font-weight: 600;
+  text-align: center;
+  margin: 0 0 16px;
+}
+
+/* ----------------------------------------------------------- pieces */
+
+.empty {
+  text-align: center;
+  padding: 64px 24px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+
+.empty h2 {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.empty p {
+  margin: 0 auto;
+  max-width: 52ch;
+  color: var(--ink-muted);
+}
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 14px;
+  text-align: left;
+}
+
+.table th,
+.table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.table th {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table td.muted,
+.muted {
+  color: var(--ink-muted);
+}
+
+.status-line {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.pass {
+  color: var(--added);
+}
+
+.fail {
+  color: var(--removed);
+}
+
+.state {
+  text-align: center;
+  padding: 64px 24px;
+  color: var(--ink-muted);
+}
+
+.state.error {
+  color: var(--removed);
+}

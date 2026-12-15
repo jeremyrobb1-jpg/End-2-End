@@ -1,0 +1,24 @@
+# Render Blueprint: one web service and one Postgres database.
+# Free plans while building and testing; see the plan doc for go-live sizing.
+databases:
+  - name: end2end-db
+    plan: free
+    region: ohio
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: end2end
+    runtime: node
+    plan: free
+    region: ohio
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: end2end-db
+          property: connectionString
+      - key: AUTH_MODE
+        value: dev
