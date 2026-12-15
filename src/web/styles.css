@@ -2660,3 +2660,308 @@ tr.hiw-hidden {
 .hiw-row + .hiw-status {
   margin-top: 14px;
 }
+
+/* walkthrough, simplified: bigger type, fewer parts, a loop bar */
+
+.hiw-stage {
+  font-size: 16px;
+}
+
+.hiw-caption {
+  min-height: 72px;
+}
+
+.hiw-caption p {
+  font-size: 16px;
+}
+
+.hiw-win.hiw-narrow {
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.hiw-tree {
+  font-size: 14px;
+}
+
+.hiw-hint {
+  font-size: 14px;
+}
+
+.hiw-hint.centered {
+  font-size: 15px;
+}
+
+.hiw-drop {
+  gap: 16px;
+}
+
+.hiw-people {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin: 8px 0 18px;
+}
+
+.hiw-person {
+  width: 150px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  transition:
+    border-color 0.4s,
+    background 0.4s;
+}
+
+.hiw-person span {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.hiw-person.active {
+  border-color: var(--accent);
+  background: #f3f6fe;
+}
+
+.hiw-arrow {
+  width: 90px;
+  height: 2px;
+  background: repeating-linear-gradient(90deg, #b9c0cc 0 6px, transparent 6px 11px);
+  position: relative;
+}
+
+.hiw-arrow::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  top: -4px;
+  border: 5px solid transparent;
+  border-left-color: #b9c0cc;
+}
+
+.hiw-arrow.done {
+  background: var(--added);
+}
+
+.hiw-arrow.done::after {
+  border-left-color: var(--added);
+}
+
+.hiw-chat.short {
+  min-height: 190px;
+}
+
+.hiw-consent {
+  padding: 28px 16px;
+  gap: 14px;
+}
+
+.hiw-consent .hiw-sub {
+  font-size: 15px;
+  max-width: 34ch;
+  text-wrap: balance;
+}
+
+.hiw-jobrows {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.hiw-jobrows li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 14px;
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 0.4s,
+    transform 0.4s;
+}
+
+.hiw-jobrows li.on {
+  opacity: 1;
+  transform: none;
+}
+
+.hiw-jobrows li + li {
+  border-top: 1px solid var(--border);
+}
+
+.hiw-jobrows li span {
+  color: var(--ink-muted);
+}
+
+.hiw-jobrows.receipt {
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.hiw-try-lead {
+  font-size: 15px;
+}
+
+p.hiw-refusal {
+  margin: 14px auto 0;
+  width: fit-content;
+}
+
+.hiw-win p.hiw-refusal {
+  margin: 14px 0 0;
+  width: auto;
+}
+
+.hiw-node strong {
+  font-size: 16px;
+}
+
+.hiw-node > span {
+  font-size: 14px;
+}
+
+.hiw-node.pc {
+  padding-top: 20px;
+}
+
+.hiw-chips {
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 16px;
+}
+
+.hiw-chips li {
+  font-family: var(--sans);
+  font-size: 14px;
+  padding: 8px;
+}
+
+.hiw-scripts {
+  margin-top: 22px;
+}
+
+.hiw-scripts li {
+  grid-template-columns: 18px 1fr;
+  font-size: 16px;
+  padding: 9px 0;
+}
+
+.hiw-deck {
+  font-size: 15px;
+  margin-top: 22px;
+  padding: 12px;
+}
+
+.hiw-flow-label {
+  font-size: 13px;
+}
+
+.hiw-tiles {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.hiw-tile-value {
+  font-size: 30px;
+}
+
+.hiw-headline {
+  font-size: 18px;
+}
+
+.hiw-slide .hiw-vtable {
+  font-size: 16px;
+  margin-top: 26px;
+}
+
+.hiw-slide .hiw-vtable td {
+  padding: 16px 12px;
+  text-align: left;
+}
+
+.hiw-slide .hiw-vtable td:last-child {
+  width: 50%;
+}
+
+.hiw-inputs {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.hiw-stayed {
+  max-width: 520px;
+}
+
+.hiw-stayed li {
+  grid-template-columns: 22px 1fr auto;
+  padding: 13px 16px;
+}
+
+.hiw-steps li {
+  padding: 9px 0;
+}
+
+.hiw-loopbar {
+  height: 3px;
+  max-width: 240px;
+  margin: 22px auto 0;
+  border-radius: 2px;
+  background: transparent;
+  overflow: hidden;
+}
+
+.hiw-loopbar i {
+  display: block;
+  height: 100%;
+  background: var(--border);
+  transform-origin: left;
+  animation: hiw-loop linear both;
+}
+
+@keyframes hiw-loop {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.hiw-controls {
+  margin-top: 16px;
+}
+
+/* The second-level menu inside Admin settings. */
+.subnav {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  margin: -12px 0 28px;
+}
+
+.subnav-label {
+  font-size: 13px;
+  color: var(--ink-muted);
+  margin-right: 10px;
+}
+
+.subnav a {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-muted);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.subnav a.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}

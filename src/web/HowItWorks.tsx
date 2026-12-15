@@ -1,13 +1,17 @@
 // "See how it works": a public, animated replay of one month-end at a made-up company.
-// Nothing here talks to the server. Every refusal message and every figure is copied from a
-// real test run of the product, so the page cannot promise something the product does not do.
+// Nothing here talks to the server. Each step plays by itself and loops; moving between steps
+// is always the viewer's choice. The figures are copied from a real test run of the product.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 const query = typeof window === 'undefined' ? new URLSearchParams() : new URLSearchParams(window.location.search);
 const INSTANT = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const RATE = Math.min(8, Math.max(0.5, Number(query.get('speed')) || 1));
-const AUTO_WAIT = 3200 / RATE;
+// A step that a viewer can do by hand (drop, approve, connect) does itself after this long.
+const GATE_MS = 1900 / RATE;
+// A finished scene starts over after this long, and holds off while someone is using it.
+const LOOP_MS = 5000 / RATE;
+const HOLD_MS = 12000 / RATE;
 
 const typeMs = (text: string, cps = 48) => (INSTANT ? 0 : (text.length / cps) * 1000 + 400);
 
@@ -35,8 +39,8 @@ function Typed({ text, on = true, cps = 48, className }: { text: string; on?: bo
 
 type Step = number | 'wait';
 
-/** A scene is a list of beats: a number waits that many milliseconds, 'wait' waits for the viewer. */
-function useScript(steps: Step[], auto: boolean, onDone: () => void) {
+/** A scene is a list of beats: a number waits that many milliseconds; 'wait' is a moment the viewer can click, which otherwise clicks itself. */
+function useScript(steps: Step[], onDone: () => void) {
   const [beat, setBeat] = useState(0);
   const done = beat >= steps.length;
   const current = steps[beat];
@@ -47,17 +51,15 @@ function useScript(steps: Step[], auto: boolean, onDone: () => void) {
       finished.current();
       return;
     }
-    if (current === 'wait' && !auto) return;
-    const ms = current === 'wait' ? AUTO_WAIT : INSTANT ? 0 : (current as number) / RATE;
+    const ms = current === 'wait' ? GATE_MS : INSTANT ? 0 : (current as number) / RATE;
     const id = window.setTimeout(() => setBeat((b) => b + 1), ms);
     return () => window.clearTimeout(id);
-  }, [beat, auto, done, current]);
+  }, [beat, done, current]);
   const go = useCallback(() => setBeat((b) => (steps[b] === 'wait' ? b + 1 : b)), [steps]);
   return { beat, go, waiting: current === 'wait' };
 }
 
 interface SceneProps {
-  auto: boolean;
   onDone: () => void;
 }
 
@@ -128,18 +130,16 @@ function CountUp({ to, on }: { to: number; on: boolean }) {
   return <>{money(on ? v : 0)}</>;
 }
 
-const FILES = ['SKILL.md', 'requirements.txt', 'references/mapping.md', 'references/commentary.md', 'scripts/read_workbook.py', 'scripts/analyze.py', 'scripts/build_deck.py'];
-
 // ------------------------------------------------------------------ 1. import
 
-const IMPORT_STEPS: Step[] = ['wait', 900, 450, 450, 450, 450, 700];
+const IMPORT_STEPS: Step[] = ['wait', 900, 550, 550, 550, 700];
 
-function ImportScene({ auto, onDone }: SceneProps) {
-  const { beat, go, waiting } = useScript(IMPORT_STEPS, auto, onDone);
+function ImportScene({ onDone }: SceneProps) {
+  const { beat, go, waiting } = useScript(IMPORT_STEPS, onDone);
   const [over, setOver] = useState(false);
   return (
     <div className="hiw-two">
-      <Win title="Sam's laptop" who="Sam Rivera, analyst">
+      <Win title="Sam's laptop" who="Sam, analyst">
         <div
           className={beat >= 1 ? 'hiw-folder flown' : 'hiw-folder'}
           draggable={waiting}
@@ -148,14 +148,12 @@ function ImportScene({ auto, onDone }: SceneProps) {
           <span className="hiw-folder-icon" aria-hidden="true" />
           <strong>month-end-presentation</strong>
           <ul className="hiw-tree">
-            {FILES.map((f) => (
-              <li key={f}>{f}</li>
-            ))}
+            <li>SKILL.md</li>
           </ul>
         </div>
-        <p className="hiw-hint">A skill is a folder: instructions for the assistant plus the scripts it runs. Today this one lives on one person's laptop.</p>
+        <p className="hiw-hint">A skill is a folder of instructions an AI assistant follows.</p>
       </Win>
-      <Win title="end2end · Library" who="Sam Rivera, contributor">
+      <Win title="end2end" who="Skill library">
         <div
           className={`hiw-drop ${over ? 'over' : ''} ${beat >= 1 ? 'filled' : ''}`}
           onDragOver={(e) => {
@@ -171,8 +169,7 @@ function ImportScene({ auto, onDone }: SceneProps) {
         >
           {beat < 1 ? (
             <>
-              <h3>Drop a skill folder here</h3>
-              <p>Drag the folder across, or use the button.</p>
+              <h3>Drop a skill here</h3>
               <Gate waiting={waiting} onClick={go}>
                 Drop the folder in
               </Gate>
@@ -181,12 +178,11 @@ function ImportScene({ auto, onDone }: SceneProps) {
             <>
               <h3>month-end-presentation</h3>
               <ul className="hiw-checks">
-                <Check on={beat >= 2}>7 files received, paths checked</Check>
-                <Check on={beat >= 3}>Scanned for passwords and keys: none found</Check>
-                <Check on={beat >= 4}>Name and description read from SKILL.md</Check>
-                <Check on={beat >= 5}>Stored as version 1, byte for byte</Check>
+                <Check on={beat >= 2}>Files checked</Check>
+                <Check on={beat >= 3}>No passwords or keys inside</Check>
+                <Check on={beat >= 4}>Saved as version 1</Check>
               </ul>
-              {beat >= 6 ? <p className="hiw-status waiting">Version 1 is stored and awaiting review</p> : null}
+              {beat >= 5 ? <p className="hiw-status waiting">Waiting for review</p> : null}
             </>
           )}
         </div>
@@ -197,62 +193,40 @@ function ImportScene({ auto, onDone }: SceneProps) {
 
 // ------------------------------------------------------------------ 2. review
 
-const NOTE = 'Scripts read the mapped files and write a deck. requirements.txt lists openpyxl and python-pptx only.';
-const REVIEW_STEPS: Step[] = [700, typeMs(NOTE), 'wait', 700, 1100];
+const NOTE = 'Read the instructions and the scripts. Good to publish.';
+const REVIEW_STEPS: Step[] = [800, typeMs(NOTE), 'wait', 700, 900];
 
-function ReviewScene({ auto, onDone }: SceneProps) {
-  const { beat, go, waiting } = useScript(REVIEW_STEPS, auto, onDone);
+function ReviewScene({ onDone }: SceneProps) {
+  const { beat, go, waiting } = useScript(REVIEW_STEPS, onDone);
   return (
-    <Win title="end2end · Reviews" who="Dana Okafor, controller">
+    <Win title="end2end" who="Reviews" className="hiw-narrow">
       <div className="hiw-review-head">
-        <div>
-          <strong>month-end-presentation</strong>
-          <span className="hiw-sub">Version 1, proposed by Sam Rivera</span>
-        </div>
-        <span className={beat >= 3 ? 'hiw-status ok' : 'hiw-status waiting'}>{beat >= 3 ? 'Published · version 1' : 'Awaiting review'}</span>
+        <strong>month-end-presentation</strong>
+        <span className={beat >= 3 ? 'hiw-status ok' : 'hiw-status waiting'}>{beat >= 3 ? 'Published · version 1' : 'Waiting for review'}</span>
       </div>
-      <div className="hiw-review">
-        <ul className="hiw-filelist">
-          {FILES.map((f, i) => (
-            <li key={f} className={i === 5 ? 'current' : ''}>
-              <span>{f}</span>
-              <span className="hiw-tag">New</span>
-            </li>
-          ))}
-        </ul>
-        <pre className="hiw-code" aria-label="scripts/analyze.py">
-          {`"""Compare a month's actuals with budget.
-
-Every figure in the deck is computed here from the
-mapped source files. Nothing is typed by hand.
-"""
-material = abs(impact) >= floor and abs(pct) >= 0.10`}
-        </pre>
+      <div className="hiw-people">
+        <div className="hiw-person">
+          <strong>Sam</strong>
+          <span>Wrote it</span>
+        </div>
+        <span className={beat >= 3 ? 'hiw-arrow done' : 'hiw-arrow'} aria-hidden="true" />
+        <div className={beat >= 1 ? 'hiw-person active' : 'hiw-person'}>
+          <strong>Dana</strong>
+          <span>Reviews it</span>
+        </div>
       </div>
       <div className="hiw-note">
-        <span className="hiw-label">Review note</span>
+        <span className="hiw-label">Dana's note</span>
         <p className="hiw-input">
           <Typed text={NOTE} on={beat >= 1} />
         </p>
       </div>
-      <div className="hiw-row">
+      <div className="hiw-row spread">
         <Gate waiting={waiting} onClick={go}>
           Approve and publish
         </Gate>
-        <span className="hiw-hint inline">Sam proposed this version, so Sam is not offered this button.</span>
       </div>
-      {beat >= 4 ? (
-        <ul className="hiw-log">
-          <li>
-            <span>Version approved and published</span>
-            <span>Dana Okafor</span>
-          </li>
-          <li>
-            <span>Skill imported, version 1</span>
-            <span>Sam Rivera</span>
-          </li>
-        </ul>
-      ) : null}
+      {beat >= 4 ? <p className="hiw-hint centered">Everyone at Copperline now uses version 1.</p> : null}
     </Win>
   );
 }
@@ -260,45 +234,34 @@ material = abs(impact) >= floor and abs(pct) >= 0.10`}
 // ------------------------------------------------------------------ 3. connect
 
 const ASK_SIGN_IN = 'Sign in to end2end.';
-const CONNECT_STEPS: Step[] = [typeMs(ASK_SIGN_IN), 900, 700, 'wait', 900, 1400];
+const CONNECT_STEPS: Step[] = [typeMs(ASK_SIGN_IN), 800, 700, 'wait', 800, 1200];
 
-function ConnectScene({ auto, onDone }: SceneProps) {
-  const { beat, go, waiting } = useScript(CONNECT_STEPS, auto, onDone);
+function ConnectScene({ onDone }: SceneProps) {
+  const { beat, go, waiting } = useScript(CONNECT_STEPS, onDone);
   return (
     <div className="hiw-two">
-      <Win title="Claude desktop app" who="Sam Rivera">
+      <Win title="Claude desktop app" who="Sam">
         <div className="hiw-chat">
           <Bubble from="sam">
             <Typed text={ASK_SIGN_IN} />
           </Bubble>
-          {beat >= 1 ? <Bubble from="claude">Opening your browser. Approve the connection there; nothing is typed here.</Bubble> : null}
-          {beat >= 5 ? (
-            <Bubble from="claude">
-              Signed in as Sam Rivera, contributor at Copperline PC Co. Synced 1 skill to this computer: month-end-presentation, version 1, 7 files.
-            </Bubble>
-          ) : null}
+          {beat >= 1 ? <Bubble from="claude">Opening your browser to approve.</Bubble> : null}
+          {beat >= 5 ? <Bubble from="claude">Connected. The approved skill is now on this computer.</Bubble> : null}
         </div>
       </Win>
-      <Win title="Browser · end2end" who="Sam Rivera" className={beat >= 2 ? 'hiw-in' : 'hiw-hidden'}>
+      <Win title="Browser" who="end2end" className={beat >= 2 ? 'hiw-in' : 'hiw-hidden'}>
         {beat < 4 ? (
           <div className="hiw-consent">
-            <h3>Connect end2end local runner?</h3>
-            <p className="hiw-sub">It will act as you, Sam Rivera, in Copperline PC Co.</p>
-            <ul className="hiw-plain">
-              <li>List the skills you can see and read their files</li>
-              <li>Propose a change, which waits in Reviews for a person to approve</li>
-              <li>Record that a skill was run on your computer: names, counts and times, never the data</li>
-            </ul>
-            <p className="hiw-sub">It cannot publish, approve, or change people and settings.</p>
+            <h3>Connect this computer?</h3>
+            <p className="hiw-sub">It gets Copperline's approved skills. It can never publish or approve anything.</p>
             <Gate waiting={waiting} onClick={go}>
               Connect
             </Gate>
           </div>
         ) : (
           <div className="hiw-consent">
-            <h3>This computer is connected</h3>
-            <p className="hiw-sub">You can close this tab and go back to Claude.</p>
-            <p className="hiw-status ok">No password or API key left the browser</p>
+            <h3>Connected</h3>
+            <p className="hiw-status ok">No password typed into the chat</p>
           </div>
         )}
       </Win>
@@ -308,109 +271,51 @@ function ConnectScene({ auto, onDone }: SceneProps) {
 
 // ------------------------------------------------------------------ 4. job
 
-const ASK_JOB = 'Set up a monthly deck job. Actuals and budget come from the ERP database, statements from the finance share. Save decks to Documents/Month-end.';
-const SQL = `select account, account_name,
-       sum(case when period = {{period_start}}
-                then amount else 0 end) as month_amount,
-       sum(amount) as ytd_amount
-  from gl_actuals
- where period between {{year_start}} and {{period_start}}
- group by account, account_name`;
-const JOB_STEPS: Step[] = [typeMs(ASK_JOB), 700, 500, typeMs(SQL, 110), 450, 450, 450, 900];
+const ASK_JOB = 'Set up a monthly deck. Actuals and budget come from our ERP database, statements from the finance share.';
+const JOB_STEPS: Step[] = [typeMs(ASK_JOB), 600, 500, 500, 500, 500, 900];
 
-const BREAKS = [
-  {
-    label: 'Put a password in the job',
-    tried: 'password: "Winter2026!"',
-    answer: 'Do not put a password in a job. Give password_env, the name of an environment variable on this computer that holds it.',
-  },
-  {
-    label: 'Use a query that changes data',
-    tried: 'update gl_actuals set amount = 0',
-    answer: 'A source query must start with SELECT or WITH. It can only read data.',
-  },
-  {
-    label: 'Sneak in a second statement',
-    tried: 'select 1; delete from gl_actuals',
-    answer: 'A source query must be a single statement.',
-  },
-  {
-    label: 'Add a Power BI model',
-    tried: 'kind: "powerbi"',
-    answer: 'Power BI semantic models are not supported by this version of the runner yet. Use a SQL Server source or a file export for now.',
-  },
+const JOB_ROWS = [
+  ['Actuals', 'ERP database'],
+  ['Budget', 'ERP database'],
+  ['Statements', 'Finance share'],
+  ['Deck goes to', 'Documents / Month-end'],
 ];
 
-function JobScene({ auto, onDone }: SceneProps) {
-  const { beat } = useScript(JOB_STEPS, auto, onDone);
+const BREAKS = [
+  { label: 'Save a password in it', answer: 'Passwords are never stored in a job.' },
+  { label: 'Let it change the data', answer: 'A job can only read data, never change it.' },
+  { label: 'Connect Power BI', answer: 'Power BI is not supported yet. Databases and files are.' },
+];
+
+function JobScene({ onDone }: SceneProps) {
+  const { beat } = useScript(JOB_STEPS, onDone);
   const [tried, setTried] = useState<number | null>(null);
   const attempt = tried === null ? null : BREAKS[tried];
   return (
     <>
-      <div className="hiw-two wide-right">
-        <Win title="Claude desktop app" who="Sam Rivera">
-          <div className="hiw-chat">
+      <div className="hiw-two">
+        <Win title="Claude desktop app" who="Sam">
+          <div className="hiw-chat short">
             <Bubble from="sam">
               <Typed text={ASK_JOB} />
             </Bubble>
-            {beat >= 7 ? <Bubble from="claude">Saved as month-end-deck. Each month, ask me to run it for the period you want.</Bubble> : null}
+            {beat >= 6 ? <Bubble from="claude">Saved. Ask me to run it each month.</Bubble> : null}
           </div>
         </Win>
-        <Win title="Sam's computer · saved job" className={beat >= 1 ? 'hiw-in' : 'hiw-hidden'}>
-          <div className="hiw-job-head">
-            <strong>month-end-deck</strong>
-            <span className="hiw-sub">runs month-end-presentation</span>
-          </div>
-          <ul className="hiw-sources">
-            {beat >= 2 ? (
-              <li>
-                <div className="hiw-source-line">
-                  <span>
-                    <b>actuals</b> · ERP database, read-only login
-                  </span>
-                  <span className="hiw-tag">query</span>
-                </div>
-                <pre className="hiw-code small">
-                  <Typed text={SQL} on={beat >= 3} cps={110} />
-                </pre>
+        <Win title="Sam's computer" who="Saved job" className={beat >= 1 ? 'hiw-in' : 'hiw-hidden'}>
+          <ul className="hiw-jobrows">
+            {JOB_ROWS.map(([what, where], i) => (
+              <li key={what} className={beat >= 2 + i ? 'on' : ''}>
+                <span>{what}</span>
+                <strong>{where}</strong>
               </li>
-            ) : null}
-            {beat >= 4 ? (
-              <li>
-                <div className="hiw-source-line">
-                  <span>
-                    <b>budget</b> · ERP database, same query on the budget table
-                  </span>
-                  <span className="hiw-tag">query</span>
-                </div>
-              </li>
-            ) : null}
-            {beat >= 5 ? (
-              <li>
-                <div className="hiw-source-line">
-                  <span>
-                    <b>statements</b> · finance share / <span className="mono">{'{{month}} {{year}} financials.xlsx'}</span>
-                  </span>
-                  <span className="hiw-tag">file</span>
-                </div>
-              </li>
-            ) : null}
-            {beat >= 6 ? (
-              <li>
-                <div className="hiw-source-line">
-                  <span>
-                    <b>plan</b> · finance share / <span className="mono">{'{{year}} budget.xlsx'}</span>
-                  </span>
-                  <span className="hiw-tag">file</span>
-                </div>
-              </li>
-            ) : null}
+            ))}
           </ul>
-          {beat >= 7 ? <p className="hiw-status ok">Saved on this computer. Output folder: Documents/Month-end</p> : null}
+          {beat >= 6 ? <p className="hiw-status ok">Set up once, reused every month</p> : null}
         </Win>
       </div>
-      <div className={beat >= 7 ? 'hiw-try hiw-in' : 'hiw-try hiw-hidden'}>
-        <p className="hiw-try-lead">Try to break it. These are the runner's real answers.</p>
+      <div className={beat >= 6 ? 'hiw-try hiw-in' : 'hiw-try hiw-hidden'}>
+        <p className="hiw-try-lead">Try to break it</p>
         <div className="hiw-try-buttons">
           {BREAKS.map((b, i) => (
             <button key={b.label} type="button" className={`button secondary small ${tried === i ? 'chosen' : ''}`} onClick={() => setTried(i)}>
@@ -419,12 +324,9 @@ function JobScene({ auto, onDone }: SceneProps) {
           ))}
         </div>
         {attempt ? (
-          <div className="hiw-refusal" role="status">
-            <span className="mono">{attempt.tried}</span>
-            <p>
-              <strong>Refused.</strong> {attempt.answer}
-            </p>
-          </div>
+          <p className="hiw-refusal" role="status">
+            <strong>Refused.</strong> {attempt.answer}
+          </p>
         ) : null}
       </div>
     </>
@@ -434,8 +336,8 @@ function JobScene({ auto, onDone }: SceneProps) {
 // ------------------------------------------------------------------ 5. run
 
 const ASK_RUN = 'Run the month-end deck for February.';
-const RUN_STEPS: Step[] = [typeMs(ASK_RUN), 1500, 1400, 1300, 1000, 1200, 1400, 1100, 1600, 900];
-const SCRIPTS = ['read_workbook.py', 'analyze.py', 'build_deck.py'];
+const RUN_STEPS: Step[] = [typeMs(ASK_RUN), 1500, 1400, 1100, 1000, 1100, 1300, 1000, 1600, 900];
+const WORK = ['Read the files', 'Compare to budget', 'Build the deck'];
 
 function Flow({ active, done, className, label }: { active: boolean; done: boolean; className: string; label: string }) {
   return (
@@ -448,9 +350,9 @@ function Flow({ active, done, className, label }: { active: boolean; done: boole
   );
 }
 
-function RunScene({ auto, onDone }: SceneProps) {
-  const { beat } = useScript(RUN_STEPS, auto, onDone);
-  const scriptState = (i: number) => (beat > 4 + i ? 'done' : beat === 4 + i ? 'running' : 'pending');
+function RunScene({ onDone }: SceneProps) {
+  const { beat } = useScript(RUN_STEPS, onDone);
+  const state = (i: number) => (beat > 4 + i ? 'done' : beat === 4 + i ? 'running' : 'pending');
   return (
     <>
       <p className="hiw-prompt">
@@ -460,55 +362,41 @@ function RunScene({ auto, onDone }: SceneProps) {
       <div className="hiw-map">
         <div className="hiw-node db">
           <strong>ERP database</strong>
-          <span>Company network</span>
         </div>
         <div className="hiw-node share">
           <strong>Finance share</strong>
-          <span>Company network</span>
         </div>
-        <Flow className="f-db" label="26 + 26 rows" active={beat === 1} done={beat > 1} />
-        <Flow className="f-share" label="2 workbooks" active={beat === 2} done={beat > 2} />
+        <Flow className="f-db" label="Ledger data" active={beat === 1} done={beat > 1} />
+        <Flow className="f-share" label="Workbooks" active={beat === 2} done={beat > 2} />
         <div className="hiw-node pc">
           <strong>Sam's computer</strong>
-          <span>Run folder for 2026-02</span>
           <ul className="hiw-chips">
-            <li className={beat >= 2 ? 'on' : ''}>actuals.csv · 26 rows</li>
-            <li className={beat >= 2 ? 'on' : ''}>budget.csv · 26 rows</li>
-            <li className={beat >= 3 ? 'on' : ''}>statements.xlsx</li>
-            <li className={beat >= 3 ? 'on' : ''}>plan.xlsx</li>
+            <li className={beat >= 2 ? 'on' : ''}>Actuals</li>
+            <li className={beat >= 2 ? 'on' : ''}>Budget</li>
+            <li className={beat >= 3 ? 'on' : ''}>Statements</li>
           </ul>
           <ul className="hiw-scripts">
-            {SCRIPTS.map((s, i) => (
-              <li key={s} className={scriptState(i)}>
+            {WORK.map((s, i) => (
+              <li key={s} className={state(i)}>
                 <span className="hiw-dot" aria-hidden="true" />
-                <span className="mono">{s}</span>
-                <span className="hiw-script-state">{scriptState(i) === 'done' ? 'Approved copy verified, ran' : scriptState(i) === 'running' ? 'Running…' : ''}</span>
+                <span>{s}</span>
               </li>
             ))}
           </ul>
           <p className={beat >= 7 ? 'hiw-deck on' : 'hiw-deck'}>
             <span className="hiw-deck-icon" aria-hidden="true" />
-            {beat >= 7 ? 'Documents/Month-end/2026-02 month-end review.pptx' : 'The deck will be saved here'}
+            {beat >= 7 ? 'February deck saved' : 'The deck lands here'}
           </p>
         </div>
-        <Flow className="f-claude" label="Column names, script output" active={beat >= 3 && beat <= 6} done={beat > 6} />
+        <Flow className="f-claude" label="Column names and results" active={beat >= 3 && beat <= 6} done={beat > 6} />
         <Flow className="f-e2e" label="Run summary only" active={beat === 8} done={beat > 8} />
         <div className="hiw-node claude">
           <strong>Claude</strong>
-          <span>Reads the skill, decides the steps, writes the notes. Sees what Sam would see by attaching the files to a chat.</span>
+          <span>Follows the skill and writes the notes</span>
         </div>
         <div className={beat >= 9 ? 'hiw-node e2e got' : 'hiw-node e2e'}>
           <strong>end2end</strong>
-          {beat >= 9 ? (
-            <ul className="hiw-received">
-              <li>Job and skill version</li>
-              <li>26 rows, 26 rows, 2 files</li>
-              <li>1 output file name</li>
-              <li>4 seconds, Sam's computer</li>
-            </ul>
-          ) : (
-            <span>Holds the approved skill. No data arrives here.</span>
-          )}
+          <span>{beat >= 9 ? 'Run recorded. No data received.' : 'No data arrives here'}</span>
         </div>
       </div>
     </>
@@ -517,29 +405,27 @@ function RunScene({ auto, onDone }: SceneProps) {
 
 // ------------------------------------------------------------------ 6. deck
 
-const HEADLINE = 'Revenue beat budget by 11%, but the February loss was $35,003 against a budgeted $9,083.';
-const FORGE_NOTE = 'Volume: 182 units against 142 budgeted, including a 40-unit order for one business customer sold at 8% below list.';
-const DECK_STEPS: Step[] = [500, 1500, typeMs(HEADLINE, 60), 1600, typeMs(FORGE_NOTE, 70), 1800, 2000, 1500];
+const HEADLINE = 'Revenue beat budget by 11%, but the month lost $35,003.';
+const FORGE_NOTE = 'One 40-unit business order.';
+const DECK_STEPS: Step[] = [500, 1500, typeMs(HEADLINE, 55), 1700, typeMs(FORGE_NOTE, 40), 2200, 2600];
 
 const TILES = [
   { name: 'Net revenue', actual: 558560, variance: 55720, good: true },
   { name: 'Gross profit', actual: 94867, variance: -14454, good: false },
-  { name: 'Operating expenses', actual: 127720, variance: 11216, good: false },
   { name: 'Net income', actual: -35003, variance: -25920, good: false },
 ];
 
 const VARIANCES = [
-  { line: 'System sales: Forge', actual: 300209, budget: 238418, effect: 61791, note: FORGE_NOTE, typed: true },
-  { line: 'Components', actual: 349881, budget: 301110, effect: -48771, note: 'Mostly volume: 346 units sold against 306 budgeted.' },
-  { line: 'Warranty & RMA', actual: 22940, budget: 8972, effect: -13968, note: 'A faulty batch of power supplies caused 31 of the month’s 47 claims.' },
-  { line: 'Returns & discounts', actual: -28190, budget: -15552, effect: -12638, note: null },
+  { line: 'Forge sales', effect: 61791, note: FORGE_NOTE, typed: true },
+  { line: 'Warranty', effect: -13968, note: 'A faulty batch of power supplies.' },
+  { line: 'Returns & discounts', effect: -12638, note: null },
 ];
 
-function DeckScene({ auto, onDone }: SceneProps) {
-  const { beat } = useScript(DECK_STEPS, auto, onDone);
+function DeckScene({ onDone }: SceneProps) {
+  const { beat } = useScript(DECK_STEPS, onDone);
   const [picked, setPicked] = useState<number | null>(null);
-  const slide = picked ?? (beat < 4 ? 0 : beat < 7 ? 1 : 2);
-  const names = ['At a glance', 'Variances', 'Strategic initiatives'];
+  const slide = picked ?? (beat < 4 ? 0 : beat < 6 ? 1 : 2);
+  const names = ['At a glance', 'Variances', 'Your input'];
   return (
     <div className="hiw-deckview">
       <div className="hiw-thumbs" role="tablist" aria-label="Slides">
@@ -553,9 +439,9 @@ function DeckScene({ auto, onDone }: SceneProps) {
       <div className="hiw-slide" role="tabpanel">
         {slide === 0 ? (
           <>
-            <h3>February 2026 at a glance</h3>
+            <h3>February at a glance</h3>
             <p className="hiw-headline">
-              <Typed text={HEADLINE} on={beat >= 2 || picked !== null} cps={60} />
+              <Typed text={HEADLINE} on={beat >= 2 || picked !== null} cps={55} />
             </p>
             <div className="hiw-tiles">
               {TILES.map((t) => (
@@ -571,29 +457,18 @@ function DeckScene({ auto, onDone }: SceneProps) {
           </>
         ) : slide === 1 ? (
           <>
-            <h3>Variances over the materiality line</h3>
+            <h3>What moved, and why</h3>
             <table className="hiw-vtable">
-              <thead>
-                <tr>
-                  <th scope="col">Line</th>
-                  <th scope="col">Actual</th>
-                  <th scope="col">Budget</th>
-                  <th scope="col">Effect on profit</th>
-                  <th scope="col">Note</th>
-                </tr>
-              </thead>
               <tbody>
                 {VARIANCES.map((v) => (
                   <tr key={v.line}>
                     <td>{v.line}</td>
-                    <td className="num">{money(v.actual)}</td>
-                    <td className="num">{money(v.budget)}</td>
                     <td className={v.effect >= 0 ? 'num good' : 'num bad'}>{signed(v.effect)}</td>
                     <td>
                       {v.note === null ? (
-                        <span className="hiw-needs">Management input needed: the data does not say why</span>
+                        <span className="hiw-needs">Needs a person: the data does not say why</span>
                       ) : v.typed ? (
-                        <Typed text={v.note} on={beat >= 4 || picked !== null} cps={70} />
+                        <Typed text={v.note} on={beat >= 4 || picked !== null} cps={40} />
                       ) : (
                         v.note
                       )}
@@ -606,9 +481,9 @@ function DeckScene({ auto, onDone }: SceneProps) {
         ) : (
           <>
             <h3>Strategic initiatives</h3>
-            <p className="hiw-sub">Left empty on purpose. Type in a box: this part belongs to a person.</p>
+            <p className="hiw-sub">Left empty on purpose. Try typing in one.</p>
             <div className="hiw-inputs">
-              {['Initiative and owner', 'Progress this month', 'Decision needed'].map((label) => (
+              {['Initiative', 'Decision needed'].map((label) => (
                 <label key={label} className="hiw-amber">
                   <span>{label}</span>
                   <textarea rows={3} placeholder="Management input needed" />
@@ -624,37 +499,20 @@ function DeckScene({ auto, onDone }: SceneProps) {
 
 // ------------------------------------------------------------------ 7. what end2end saw
 
-const REPORT = `{
-  "job": "month-end-deck",
-  "skill": "month-end-presentation",
-  "skill_version": 1,
-  "period": "2026-02",
-  "status": "succeeded",
-  "duration_ms": 4497,
-  "computer": "SAM-LAPTOP",
-  "sources": [
-    { "name": "actuals", "kind": "postgres", "rows": 26 },
-    { "name": "budget", "kind": "postgres", "rows": 26 },
-    { "name": "statements", "kind": "file", "rows": null },
-    { "name": "plan", "kind": "file", "rows": null }
-  ],
-  "outputs": ["2026-02 month-end review.pptx"]
-}`;
-const SAW_STEPS: Step[] = [600, typeMs(REPORT, 170), 2600, 3000];
-const STAYED = [
-  ['actuals.csv', '26 ledger lines with February and year-to-date amounts'],
-  ['budget.csv', '26 budget lines'],
-  ['statements.xlsx', 'Balance sheet, cash flow, operating metrics, notes'],
-  ['plan.xlsx', 'Volume and staffing plan, assumptions'],
-  ['analysis.json', 'Every variance the scripts computed'],
-  ['commentary.json', 'The notes written for the deck'],
-  ['2026-02 month-end review.pptx', 'The finished deck'],
+const RECEIPT = [
+  ['Job', 'Month-end deck, February'],
+  ['Skill', 'Version 1, the approved one'],
+  ['Data read', '52 rows and 2 files'],
+  ['Made', '1 file'],
+  ['Run by', 'Sam, in 4 seconds'],
 ];
+const SAW_STEPS: Step[] = [500, 500, 500, 500, 500, 500, 2600, 3200];
+const STAYED = ['The ledger data', 'The workbooks', 'The finished deck'];
 
-function SawScene({ auto, onDone }: SceneProps) {
-  const { beat } = useScript(SAW_STEPS, auto, onDone);
+function SawScene({ onDone }: SceneProps) {
+  const { beat } = useScript(SAW_STEPS, onDone);
   const [picked, setPicked] = useState<number | null>(null);
-  const tab = picked ?? (beat >= 3 ? 1 : 0);
+  const tab = picked ?? (beat >= 7 ? 1 : 0);
   return (
     <div className="hiw-saw">
       <div className="hiw-switch" role="tablist" aria-label="Where things went">
@@ -666,57 +524,29 @@ function SawScene({ auto, onDone }: SceneProps) {
         </button>
       </div>
       {tab === 0 ? (
-        <div className="hiw-two" role="tabpanel">
-          <Win title="The whole report, as sent">
-            <pre className="hiw-code small tall">
-              <Typed text={REPORT} on={beat >= 1 || picked !== null} cps={170} />
-            </pre>
-          </Win>
-          <Win title="end2end · Runs" who="Dana Okafor, controller">
-            <table className="hiw-vtable">
-              <thead>
-                <tr>
-                  <th scope="col">Job</th>
-                  <th scope="col">Version run</th>
-                  <th scope="col">Result</th>
-                  <th scope="col">Who</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr className={beat >= 2 || picked !== null ? 'hiw-in' : 'hiw-hidden'}>
-                  <td>
-                    month-end-deck
-                    <span className="hiw-sub">Period 2026-02</span>
-                  </td>
-                  <td>
-                    Version 1<span className="hiw-sub">Matched the approved files</span>
-                  </td>
-                  <td>
-                    <span className="good">Succeeded</span>
-                    <span className="hiw-sub">Made 2026-02 month-end review.pptx</span>
-                  </td>
-                  <td>Sam Rivera</td>
-                </tr>
-              </tbody>
-            </table>
-            <p className="hiw-hint">Dana can see that the job ran, when, by whom, and that the approved version ran. She cannot see a single figure from it here.</p>
-          </Win>
+        <div role="tabpanel">
+          <ul className="hiw-jobrows receipt">
+            {RECEIPT.map(([what, value], i) => (
+              <li key={what} className={beat >= 1 + i || picked !== null ? 'on' : ''}>
+                <span>{what}</span>
+                <strong>{value}</strong>
+              </li>
+            ))}
+          </ul>
+          <p className="hiw-hint centered">That is everything. Not one figure from the books.</p>
         </div>
       ) : (
         <div role="tabpanel">
           <ul className="hiw-stayed">
-            {STAYED.map(([name, what]) => (
+            {STAYED.map((name) => (
               <li key={name}>
                 <span className="hiw-lock" aria-hidden="true" />
-                <span className="mono">{name}</span>
-                <span className="hiw-sub">{what}</span>
+                <strong>{name}</strong>
+                <span className="hiw-sub">Never sent to end2end</span>
               </li>
             ))}
           </ul>
-          <p className="hiw-hint centered">
-            Claude saw column names and what the scripts printed, the same as if Sam had attached the files to a chat. end2end saw none of it: its server has no field
-            that could hold it.
-          </p>
+          <p className="hiw-hint centered">Claude sees what Sam would share by attaching the files to a chat. end2end sees none of it.</p>
         </div>
       )}
     </div>
@@ -725,49 +555,42 @@ function SawScene({ auto, onDone }: SceneProps) {
 
 // ------------------------------------------------------------------ 8. tamper
 
-const TAMPER_STEPS: Step[] = [500, 'wait', 900, 'wait', 900, 'wait', 1000, 1200];
-const REFUSAL =
-  'scripts/analyze.py in the local copy of month-end-presentation has been changed or removed since it was synced, so it is no longer the approved version. Call sync_skills to restore it.';
+const TAMPER_STEPS: Step[] = [600, 'wait', 900, 'wait', 1100, 'wait', 1000, 900];
 
-function TamperScene({ auto, onDone }: SceneProps) {
-  const { beat, go, waiting } = useScript(TAMPER_STEPS, auto, onDone);
+function TamperScene({ onDone }: SceneProps) {
+  const { beat, go, waiting } = useScript(TAMPER_STEPS, onDone);
   const edited = beat >= 2 && beat < 6;
   return (
     <div className="hiw-two">
-      <Win title="Sam's computer · scripts/analyze.py" who="Local copy of the skill">
+      <Win title="Sam's computer" who="The skill's script">
         <pre className="hiw-code">
           {`net_income = operating_income + other_net\n`}
-          {edited ? <span className="hiw-added">{`net_income += 20000   # "temporary" adjustment\n`}</span> : null}
-          {`write_analysis(net_income, variances)`}
+          {edited ? <span className="hiw-added">{`net_income += 20000   # quick adjustment\n`}</span> : null}
         </pre>
         <div className="hiw-row spread">
           <Gate waiting={waiting && beat === 1} onClick={go} className="secondary-when-idle">
-            1. Edit the script
+            1. Edit it
           </Gate>
           <Gate waiting={waiting && beat === 3} onClick={go} className="secondary-when-idle">
             2. Run the job
           </Gate>
           <Gate waiting={waiting && beat === 5} onClick={go} className="secondary-when-idle">
-            3. Sync from end2end
+            3. Sync
           </Gate>
         </div>
-        {beat >= 6 ? <p className="hiw-status ok">Restored: the local copy had been changed</p> : null}
+        {beat >= 4 && beat < 6 ? (
+          <p className="hiw-refusal" role="status">
+            <strong>Refused.</strong> This is not the approved version.
+          </p>
+        ) : null}
+        {beat >= 6 ? <p className="hiw-status ok">Approved copy restored</p> : null}
       </Win>
       <Win title="What happens">
         <ol className="hiw-steps">
-          <li className={beat >= 2 ? 'on' : ''}>Someone changes a line on their own computer. Nothing stops an edit to a local file.</li>
-          <li className={beat >= 4 ? 'on' : ''}>
-            The runner checks every file against the approved version before each script runs.
-            {beat >= 4 ? (
-              <span className="hiw-refusal block" role="status">
-                <strong>Refused.</strong> {REFUSAL}
-              </span>
-            ) : null}
-          </li>
-          <li className={beat >= 6 ? 'on' : ''}>Sync puts the approved copy back. The stopped run shows on the Runs screen as failed, with the reason.</li>
-          <li className={beat >= 7 ? 'on' : ''}>
-            To really change the skill, propose it in end2end. It becomes version 2 after review, and every computer picks it up at its next sync.
-          </li>
+          <li className={beat >= 2 ? 'on' : ''}>Someone edits the skill on their own computer.</li>
+          <li className={beat >= 4 ? 'on' : ''}>The runner will not run anything but the approved version.</li>
+          <li className={beat >= 6 ? 'on' : ''}>Sync puts the approved copy back.</li>
+          <li className={beat >= 7 ? 'on' : ''}>Real changes go through review and become version 2.</li>
         </ol>
       </Win>
     </div>
@@ -777,70 +600,46 @@ function TamperScene({ auto, onDone }: SceneProps) {
 // ------------------------------------------------------------------ the page
 
 const SCENES: { short: string; title: string; text: string; Scene: (p: SceneProps) => ReactNode }[] = [
-  {
-    short: 'Import',
-    title: 'A skill moves off one laptop',
-    text: 'Sam, an analyst, built a month-end deck skill. He drops the folder into end2end, which checks it and stores it as version 1.',
-    Scene: ImportScene,
-  },
-  {
-    short: 'Review',
-    title: 'A second person approves it',
-    text: 'Nothing is published until someone other than the author has looked at it. Dana, the controller, reads the files, writes a note and approves.',
-    Scene: ReviewScene,
-  },
-  {
-    short: 'Connect',
-    title: 'Sam connects his computer',
-    text: 'The local runner is an extension for the Claude desktop app. It signs in through the browser, then downloads the published skills.',
-    Scene: ConnectScene,
-  },
-  {
-    short: 'Set up',
-    title: 'The job is set up once',
-    text: 'A job is a skill, where its data comes from, and where the result goes. Sam describes it in plain words and it is saved on his computer.',
-    Scene: JobScene,
-  },
-  {
-    short: 'Run',
-    title: 'February runs on Sam’s computer',
-    text: 'The data is pulled to Sam’s computer and the approved scripts run there. Watch where each thing travels.',
-    Scene: RunScene,
-  },
-  {
-    short: 'Deck',
-    title: 'The deck comes out with honest gaps',
-    text: 'Every figure comes from the scripts. Notes are written only where the data supports them, and the rest is left for a person.',
-    Scene: DeckScene,
-  },
-  {
-    short: 'Record',
-    title: 'What end2end saw',
-    text: 'The runner tells end2end that the run happened. Switch between the two views to compare.',
-    Scene: SawScene,
-  },
-  {
-    short: 'Control',
-    title: 'A local edit cannot slip through',
-    text: 'Do it yourself: change the script on Sam’s computer and try to run the job.',
-    Scene: TamperScene,
-  },
+  { short: 'Import', title: 'A skill moves off one laptop', text: 'Sam drops his skill into end2end.', Scene: ImportScene },
+  { short: 'Review', title: 'A second person approves it', text: 'Nothing is published until someone else has checked it.', Scene: ReviewScene },
+  { short: 'Connect', title: 'Sam connects his computer', text: 'One approval in the browser. No passwords or keys.', Scene: ConnectScene },
+  { short: 'Set up', title: 'The job is set up once', text: 'Which skill, where the data comes from, where the result goes.', Scene: JobScene },
+  { short: 'Run', title: 'February runs on Sam’s computer', text: 'Watch where the data goes, and where it does not.', Scene: RunScene },
+  { short: 'Deck', title: 'The deck, with honest gaps', text: 'Numbers come from the data. What it cannot know is left for a person.', Scene: DeckScene },
+  { short: 'Record', title: 'What end2end saw', text: 'Proof that the run happened, without the data.', Scene: SawScene },
+  { short: 'Control', title: 'A local edit cannot slip through', text: 'Only the approved version runs.', Scene: TamperScene },
 ];
 
 export function HowItWorks() {
   const [step, setStep] = useState(0);
   const [replay, setReplay] = useState(0);
-  const [auto, setAuto] = useState(true);
-  const [sceneDone, setSceneDone] = useState(false);
+  const [doneAt, setDoneAt] = useState<number | null>(null);
+  const [held, setHeld] = useState(false);
+  const [reachedEnd, setReachedEnd] = useState(false);
+  const touchedAt = useRef(0);
+  const stageRef = useRef<HTMLDivElement>(null);
   const last = step === SCENES.length - 1;
   const scene = SCENES[step]!;
 
-  const goTo = useCallback((n: number) => {
-    setStep(Math.max(0, Math.min(SCENES.length - 1, n)));
+  const restart = useCallback(() => {
     setReplay((r) => r + 1);
-    setSceneDone(false);
+    setDoneAt(null);
+    setHeld(false);
+    touchedAt.current = 0;
   }, []);
-  const onDone = useCallback(() => setSceneDone(true), []);
+  const goTo = useCallback(
+    (n: number) => {
+      setStep(Math.max(0, Math.min(SCENES.length - 1, n)));
+      restart();
+    },
+    [restart],
+  );
+  const onDone = useCallback(() => setDoneAt(Date.now()), []);
+  /** Someone is clicking or typing in the scene: do not pull it out from under them. */
+  const hold = useCallback(() => {
+    touchedAt.current = Date.now();
+    setHeld(true);
+  }, []);
 
   useEffect(() => {
     document.title = 'See how it works · end2end';
@@ -849,12 +648,22 @@ export function HowItWorks() {
     };
   }, []);
 
-  // With "play through" on, a finished scene hands over to the next one after a pause to read.
   useEffect(() => {
-    if (!sceneDone || !auto || last) return;
-    const id = window.setTimeout(() => goTo(step + 1), 2800 / RATE);
-    return () => window.clearTimeout(id);
-  }, [sceneDone, auto, last, step, goTo]);
+    if (doneAt !== null && last) setReachedEnd(true);
+  }, [doneAt, last]);
+
+  // A finished step plays again after a pause. It never moves to the next step by itself.
+  useEffect(() => {
+    if (doneAt === null || INSTANT) return;
+    const id = window.setInterval(() => {
+      // Never restart while someone has the cursor in one of the scene's text boxes.
+      const active = document.activeElement;
+      if (active instanceof HTMLTextAreaElement && stageRef.current?.contains(active)) return;
+      const at = Math.max(doneAt + LOOP_MS, touchedAt.current ? touchedAt.current + HOLD_MS : 0);
+      if (Date.now() >= at) restart();
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [doneAt, restart]);
 
   const Scene = scene.Scene;
   const sceneKey = useMemo(() => `${step}-${replay}`, [step, replay]);
@@ -875,7 +684,7 @@ export function HowItWorks() {
       <main className="page">
         <header className="page-head">
           <h1>See how it works</h1>
-          <p>One month-end at Copperline PC Co., a made-up company that builds and sells PCs. Every step is something end2end does today.</p>
+          <p>One month-end at Copperline PC Co., a made-up company.</p>
         </header>
 
         <ol className="hiw-stepper" aria-label="Steps">
@@ -894,39 +703,36 @@ export function HowItWorks() {
           <p>{scene.text}</p>
         </div>
 
-        <div className="hiw-stage" key={sceneKey}>
-          <Scene auto={auto} onDone={onDone} />
+        <div className="hiw-stage" key={sceneKey} ref={stageRef} onPointerDown={hold} onKeyDown={hold} onInput={hold}>
+          <Scene onDone={onDone} />
+        </div>
+
+        <div className="hiw-loopbar" aria-hidden="true">
+          {doneAt !== null && !held && !INSTANT ? <i style={{ animationDuration: `${LOOP_MS}ms` }} /> : null}
         </div>
 
         <div className="hiw-controls">
           <button type="button" className="button secondary" onClick={() => goTo(step - 1)} disabled={step === 0}>
             Back
           </button>
-          <button type="button" className="button secondary" onClick={() => goTo(step)}>
-            Replay this step
+          <button type="button" className="button secondary" onClick={restart}>
+            Replay
           </button>
           {last ? (
-            <button type="button" className={`button ${sceneDone ? 'hiw-pulse' : ''}`} onClick={() => goTo(0)}>
+            <button type="button" className="button" onClick={() => goTo(0)}>
               Start again
             </button>
           ) : (
-            <button type="button" className={`button ${sceneDone && !auto ? 'hiw-pulse' : ''}`} onClick={() => goTo(step + 1)}>
+            <button type="button" className="button" onClick={() => goTo(step + 1)}>
               Next
             </button>
           )}
-          <label className="hiw-auto">
-            <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-            Play through automatically
-          </label>
         </div>
 
-        {last && sceneDone ? (
+        {last && reachedEnd ? (
           <section className="hiw-end hiw-in">
             <h2>That is the whole loop</h2>
-            <p>
-              One approved version of each skill, kept in one place. Runs happen on your people's computers, against your data, and end2end keeps the proof of which
-              version ran.
-            </p>
+            <p>One approved version of every skill. Runs stay on your computers. end2end keeps the proof.</p>
             <p>
               <Link to="/" className="button">
                 Sign in to end2end
@@ -935,10 +741,7 @@ export function HowItWorks() {
           </section>
         ) : null}
 
-        <p className="hiw-foot">
-          Replayed from a test run against a stand-in company database. Figures, file names and refusal messages are the ones that run produced. Copperline PC Co. and
-          its people are fictional.
-        </p>
+        <p className="hiw-foot">The figures come from a test run against a stand-in company database. Copperline PC Co. and its people are fictional.</p>
       </main>
     </div>
   );

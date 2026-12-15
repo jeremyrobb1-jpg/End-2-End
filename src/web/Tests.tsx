@@ -244,7 +244,7 @@ export function Tests({ detail }: { detail: SkillDetail }) {
         <>
           {targets.length === 0 ? (
             <p className="hint center">
-              To run tests, an admin connects a vendor and chooses models on the <Link to="/vendors">Vendors page</Link>.
+              To run tests, an admin connects a vendor and chooses models on the <Link to="/admin/vendors">Vendors page</Link>.
             </p>
           ) : detail.canPropose ? (
             <div className="toolbar run-bar">

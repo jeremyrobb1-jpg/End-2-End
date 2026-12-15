@@ -1,3 +1,4 @@
+import { brief } from './brief';
 import { type DragEvent, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type Finding, type ImportOutcome, type Skill, STATUS_LABEL, formatBytes, formatWhen, importArchive, useJson } from './api';
@@ -314,8 +315,8 @@ export function Library() {
                       <td className="mono nowrap">
                         <Link to={`/skills/${s.id}`}>{s.name}</Link>
                       </td>
-                      <td>
-                        {s.description}
+                      <td title={s.description}>
+                        {brief(s.description)}
                         {s.tags.length > 0 ? (
                           <ul className="tags" aria-label="Tags">
                             {s.tags.map((t) => (

@@ -90,7 +90,7 @@ export function Runs() {
         <div className="empty">
           <h2>No runs yet</h2>
           <p>
-            Install the local runner from the <Link to="/assistants">Assistants page</Link>, then ask Claude on that computer to run a job.
+            Install the local runner from the <Link to="/admin/assistants">Assistants page</Link>, then ask Claude on that computer to run a job.
           </p>
         </div>
       ) : (

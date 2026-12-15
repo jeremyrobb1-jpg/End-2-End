@@ -464,7 +464,7 @@ function Deployments({ detail, onDone }: { detail: SkillDetail; onDone: () => vo
       <h2 id="deploy-h">Deployed to vendors</h2>
       {accounts.length === 0 ? (
         <p className="hint center">
-          No vendor account is connected. An admin can connect one on the <Link to="/vendors">Vendors page</Link>.
+          No vendor account is connected. An admin can connect one on the <Link to="/admin/vendors">Vendors page</Link>.
         </p>
       ) : (
         <>
@@ -631,7 +631,7 @@ function NeededConnections({ detail, onSaved }: { detail: SkillDetail; onSaved: 
   if (catalog.data.connections.length === 0) {
     return (
       <p className="hint center">
-        No connections are described yet. Add them on the <Link to="/assistants">Assistants page</Link>, then choose which ones this skill needs.
+        No connections are described yet. Add them on the <Link to="/admin/assistants">Assistants page</Link>, then choose which ones this skill needs.
       </p>
     );
   }
