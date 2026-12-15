@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { postJson } from './api';
 
 function Shell({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
@@ -8,6 +9,9 @@ function Shell({ title, lead, children }: { title: string; lead: string; childre
       <h1>{title}</h1>
       <p className="auth-lead">{lead}</p>
       {children}
+      <p className="auth-more">
+        New here? <Link to="/how-it-works">See how it works</Link>
+      </p>
     </main>
   );
 }

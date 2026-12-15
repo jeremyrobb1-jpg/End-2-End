@@ -31,7 +31,8 @@ Status: all five build steps are in place. Before go-live: Microsoft sign-in, a 
 - New models: when a vendor lists a model in a family the organization already tests against, every saved test runs on it and anything that changed lands in Reviews.
 - Local runner: a Claude Desktop extension (`runner/`, built to `dist/web/downloads/end2end-runner.mcpb` and offered on the Assistants page). It signs in as a person through the same OAuth flow, syncs the published skills to their computer, pulls data from SQL Server (Windows sign-in), PostgreSQL or local files into a run folder, runs the skill's own scripts there, and saves the outputs to a folder the person chose. Jobs (skill + sources + output folder) are saved on the computer and rerun each period.
 - Runs: the runner reports each run to `/runner/runs`. A report is names, row counts, file names and times; the server has no field that could hold data and drops anything else. The Runs screen shows who ran what, on which computer, and whether the files that ran matched the approved version.
-- Screens: Library, Skill, Reviews, Assistants, Runs, Vendors, People, Activity, Account, Status.
+- See how it works (`/how-it-works`, public, linked from sign-in and the footer): an animated, clickable replay of one month-end at a made-up company, from importing a skill to the finished deck and the run record. It calls no API; its figures and refusal messages are copied from a real test run (`src/web/HowItWorks.tsx`). `?speed=4` plays it faster; with the system's reduced-motion setting on, text appears at once.
+- Screens: Library, Skill, Reviews, Assistants, Runs, Vendors, People, Activity, Account, Status, See how it works.
 
 The vendor calls in `src/server/vendors.ts` follow the vendors' API references and are covered by tests against a stand-in (`tests/fake-vendors.ts`). They have not yet been run against the live vendor APIs.
 

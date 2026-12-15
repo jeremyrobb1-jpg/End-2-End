@@ -4,6 +4,7 @@ import { Account, FirstPassword, OrgSwitcher } from './Account';
 import { Activity } from './Activity';
 import { Assistants, ConnectApproval } from './Assistants';
 import { Setup, SignIn } from './Auth';
+import { HowItWorks } from './HowItWorks';
 import { Library } from './Library';
 import { People, Reviews } from './People';
 import { Runs } from './Runs';
@@ -170,6 +171,8 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
         </Routes>
       </main>
       <footer className="footer">
+        <Link to="/how-it-works">See how it works</Link>
+        <span aria-hidden="true"> · </span>
         <Link to="/status">System status</Link>
       </footer>
     </>
@@ -182,25 +185,35 @@ function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
   return <Gate result={me}>{(data) => (approving ? <ConnectApproval me={data} /> : <Frame me={data} onSignedOut={onSignedOut} />)}</Gate>;
 }
 
-export function App() {
+function Main() {
   const [attempt, setAttempt] = useState(0);
   const auth = useJson<AuthState>(`/api/auth/state?r=${attempt}`);
   const recheck = () => setAttempt((n) => n + 1);
   return (
+    <Gate result={auth}>
+      {(state) =>
+        state.signedIn && state.mustChangePassword ? (
+          <FirstPassword onDone={recheck} />
+        ) : state.signedIn ? (
+          <SignedIn onSignedOut={recheck} />
+        ) : state.setupNeeded ? (
+          <Setup onDone={recheck} />
+        ) : (
+          <SignIn onDone={recheck} />
+        )
+      }
+    </Gate>
+  );
+}
+
+export function App() {
+  return (
     <BrowserRouter>
-      <Gate result={auth}>
-        {(state) =>
-          state.signedIn && state.mustChangePassword ? (
-            <FirstPassword onDone={recheck} />
-          ) : state.signedIn ? (
-            <SignedIn onSignedOut={recheck} />
-          ) : state.setupNeeded ? (
-            <Setup onDone={recheck} />
-          ) : (
-            <SignIn onDone={recheck} />
-          )
-        }
-      </Gate>
+      <Routes>
+        {/* The walkthrough is public: it needs no account and asks the server for nothing. */}
+        <Route path="/how-it-works" element={<HowItWorks />} />
+        <Route path="*" element={<Main />} />
+      </Routes>
     </BrowserRouter>
   );
 }
