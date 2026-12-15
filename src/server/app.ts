@@ -53,6 +53,7 @@ import {
 import { activityCsv, listActivity, readFilter, reviewTrailCsv } from './reports.js';
 import { inBackground } from './background.js';
 import { listRuns } from './runner.js';
+import { forgetRunner, getFederation, listRunners, removeFederation, saveFederation } from './unattended.js';
 import { secretsAvailable } from './secrets.js';
 import { VENDORS, isVendor } from './vendors.js';
 import { isolationStatus, pool, withTenant, audit } from './db.js';
@@ -529,6 +530,33 @@ export function createApp() {
     const tested: string[] = [];
     for (const v of vendors) if (isVendor(v)) tested.push(...(await checkForNewModels(orgId, v)));
     return c.json({ drifted, newModelsTested: tested });
+  });
+
+  // Keyless sign-in for the unattended runner: identifiers only, never a key.
+  app.get('/api/keyless', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json({ keyless: await withTenant(userId, orgId, (db) => getFederation(db)) });
+  });
+
+  app.put('/api/keyless', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    return c.json({ keyless: await saveFederation(c.get('session'), body) });
+  });
+
+  app.delete('/api/keyless', async (c) => {
+    if (!(await removeFederation(c.get('session')))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  app.get('/api/runners', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json({ runners: await withTenant(userId, orgId, (db) => listRunners(db)) });
+  });
+
+  app.delete('/api/runners/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!UUID.test(id) || !(await forgetRunner(c.get('session'), id))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
   });
 
   app.get('/api/runs', async (c) => {

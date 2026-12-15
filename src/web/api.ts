@@ -260,6 +260,37 @@ export interface JobRun {
   outputs: string[];
   error: string | null;
   person: string | null;
+  trigger: 'person' | 'schedule';
+  model: string | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+}
+
+/** The IDs for signing in to Claude with no API key. Identifiers only. */
+export interface Keyless {
+  vendor: 'anthropic';
+  identity_source: 'azure' | 'token_file';
+  audience: string;
+  identity_client_id: string;
+  organization_id: string;
+  federation_rule_id: string;
+  service_account_id: string;
+  workspace_id: string;
+  model: string;
+  updated_at?: string;
+}
+
+/** A machine running the unattended runner, as it last checked in. */
+export interface RunnerMachine {
+  id: string;
+  computer: string;
+  version: string;
+  keyless: string;
+  started_at: string | null;
+  last_seen_at: string;
+  seconds_since_seen: number;
+  signed_in_by: string | null;
+  jobs: { name: string; skill: string; schedule: string; next_run_at: string | null; last_run_at: string | null; last_status: 'succeeded' | 'failed' | null; running: boolean }[];
 }
 
 export interface AuditEvent {

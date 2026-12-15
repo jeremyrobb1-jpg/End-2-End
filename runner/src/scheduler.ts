@@ -1,0 +1,82 @@
+// The part of the unattended runner that decides what is due, runs it, and
+// tells end2end the machine is alive. Kept apart from the command line so it
+// can be driven directly.
+import { api } from './auth.js';
+import { type Job, listJobs } from './jobs.js';
+import { describeSchedule, nextAfter, periodFor, saveScheduleState, scheduleState } from './schedule.js';
+import { COMPUTER, Refused } from './store.js';
+import { runUnattended } from './unattended.js';
+import { forgetVendorToken, keylessSettings, vendorToken } from './vendor.js';
+
+declare const __VERSION__: string;
+export const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
+export const say = (text: string) => console.log(`${new Date().toISOString()}  ${text}`);
+
+/** Prove the keyless sign-in works, without asking Claude anything. */
+export async function checkKeyless(): Promise<string> {
+  try {
+    forgetVendorToken();
+    const k = await keylessSettings();
+    const t = await vendorToken(k, true);
+    return `ok: Claude accepted this machine's identity and gave it a token good for ${Math.round(t.expires_in_seconds / 60)} minutes (model ${k.model})`;
+  } catch (err) {
+    if (err instanceof Refused) return err.message;
+    throw err;
+  }
+}
+
+let keyless = '';
+let running: string | null = null;
+export const noteKeyless = (result: string) => void (keyless = result);
+const startedAt = new Date().toISOString();
+
+export function scheduled(now: Date) {
+  return listJobs()
+    .filter((j): j is Job & { schedule: NonNullable<Job['schedule']> } => Boolean(j.schedule))
+    .map((job) => ({ job, state: scheduleState(job.name, job.schedule, now) }));
+}
+
+export async function checkIn() {
+  const now = new Date();
+  const jobs = scheduled(now).map(({ job, state }) => ({
+    name: job.name, skill: job.skill, schedule: describeSchedule(job.schedule), next_run_at: state.next_run_at,
+    last_run_at: state.last_run_at ?? null, last_status: state.last_status ?? null, running: running === job.name,
+  }));
+  await api('/runner/heartbeat', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ computer: COMPUTER, version: VERSION, started_at: startedAt, keyless: keyless.startsWith('ok') ? 'ok' : keyless, jobs }),
+  }).catch(() => null);
+}
+
+/** Run whatever is due, one job at a time. A run missed while the machine was off is made up once. */
+export async function tick(now = new Date()) {
+  for (const { job, state } of scheduled(now)) {
+    const due = new Date(state.next_run_at);
+    if (due.getTime() > now.getTime()) continue;
+    const period = periodFor(job.schedule, due);
+    const late = Math.round((now.getTime() - due.getTime()) / 60_000);
+    const howLate = late >= 2880 ? `${Math.round(late / 1440)} days` : late >= 120 ? `${Math.round(late / 60)} hours` : `${late} minutes`;
+    say(`${job.name}: starting${period ? ` for ${period}` : ''}${late > 5 ? ` (${howLate} late: this machine was not running at the scheduled time)` : ''}`);
+    running = job.name;
+    await checkIn();
+    let status: 'succeeded' | 'failed' = 'failed';
+    let reason = '';
+    try {
+      const out = await runUnattended(job.name, period, 'schedule');
+      status = out.status;
+      reason = out.reason ?? '';
+      say(`${job.name}: ${out.status}${out.delivered.length ? `, delivered ${out.delivered.join(', ')}` : ''}${reason ? `: ${reason}` : ''} (${out.turns} steps, ${out.tokens_in + out.tokens_out} tokens)`);
+      if (!out.reported) say(`${job.name}: end2end could not be told just now; the report is kept and will be sent later`);
+    } catch (err) {
+      reason = (err as Error).message;
+      say(`${job.name}: failed: ${reason}`);
+    }
+    running = null;
+    // The next time is counted from now, so a long outage is made up once, not once per missed day.
+    saveScheduleState(job.name, { ...state, next_run_at: nextAfter(job.schedule, new Date()).toISOString(), last_run_at: new Date().toISOString(), last_status: status, ...(reason ? { last_reason: reason } : {}) });
+    if (status === 'succeeded') keyless = 'ok';
+    else if (/identity|sign-in|Keyless/i.test(reason)) keyless = reason;
+    await checkIn();
+  }
+}
+

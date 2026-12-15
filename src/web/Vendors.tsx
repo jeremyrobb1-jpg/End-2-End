@@ -11,6 +11,7 @@ import {
   sendForJson,
   useJson,
 } from './api';
+import { KeylessSection } from './Keyless';
 
 type Note = { ok: boolean; text: string } | null;
 
@@ -295,8 +296,8 @@ export function Vendors({ me }: { me: Me }) {
       <header className="page-head">
         <h1>Vendors</h1>
         <p>
-          Connect your organization's own Claude and ChatGPT API accounts. end2end can then deploy approved skills to them, notice when a skill is changed
-          there behind its back, and test skills against new models.
+          How end2end works with your organization's own Claude and ChatGPT accounts. Scheduled runs sign in with no key. Deploying skills, testing new
+          models and agents use a stored API key.
         </p>
       </header>
       {list.state === 'loading' ? (
@@ -306,13 +307,17 @@ export function Vendors({ me }: { me: Me }) {
           Could not load vendors. {list.message}
         </p>
       ) : !list.data.available ? (
-        <div className="empty">
-          <h2>Vendor accounts are switched off</h2>
-          <p>This server has no encryption key, so it cannot store API keys safely. Set SECRETS_KEY on the server to switch this on.</p>
-        </div>
+        <>
+          <KeylessSection isAdmin={isAdmin} />
+          <div className="empty">
+            <h2>Stored API keys are switched off</h2>
+            <p>This server has no encryption key, so it cannot store API keys safely. Set SECRETS_KEY on the server to switch this on.</p>
+          </div>
+        </>
       ) : (
         <>
-          <p className="notice inline center" role="note">
+          <KeylessSection isAdmin={isAdmin} />
+          <p className="notice inline center spaced" role="note">
             Deploying reaches each vendor's API skill library, which is what API calls and agents use. Neither vendor offers a way to push into the skills
             list inside the Claude or ChatGPT chat apps, so that last step is still an export and an admin upload.
           </p>

@@ -9,6 +9,8 @@ import { createHash } from 'node:crypto';
 import express from 'express';
 import { writeArchive } from './archive.js';
 import { type Db, audit, withTenant } from './db.js';
+import { InputError } from './skills.js';
+import { getFederation, heartbeat } from './unattended.js';
 
 const fingerprintOf = (files: { path: string; sha256: string }[]) =>
   createHash('sha256')
@@ -91,6 +93,10 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
   // File names only: the last path segment, so a report cannot carry a folder tree either.
   const outputs = (Array.isArray(body.outputs) ? body.outputs : []).slice(0, 20).map((o) => short(String(o).split(/[\\/]/).pop(), 120)).filter(Boolean);
   const fingerprint = /^[0-9a-f]{64}$/.test(String(body.fingerprint)) ? String(body.fingerprint) : null;
+  // How the run was started, and what the model work cost. Counts and names again.
+  const trigger = body.trigger === 'schedule' ? 'schedule' : 'person';
+  const model = short(body.model, 80) || null;
+  const count = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 2_000_000_000 ? v : null);
 
   const skill = (await db.query<{ id: string }>('select id from skills where name = $1', [skillName])).rows[0];
   let matches = false;
@@ -100,10 +106,11 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
   }
   const row = await db.query<{ id: string }>(
     `insert into job_runs (org_id, user_id, skill_id, skill_name, skill_version, fingerprint, matches_published, job_name, period, status,
-                           started_at, duration_ms, computer, sources, outputs, error)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning id`,
+                           started_at, duration_ms, computer, sources, outputs, error, trigger, model, tokens_in, tokens_out)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) returning id`,
     [ctx.orgId, ctx.userId, skill?.id ?? null, skillName, version, fingerprint, matches, jobName, period, status, started.toISOString(), Math.round(duration),
-     short(body.computer, 80), JSON.stringify(sources), JSON.stringify(outputs), status === 'failed' ? short(body.error, 500) || 'No reason was given.' : null],
+     short(body.computer, 80), JSON.stringify(sources), JSON.stringify(outputs), status === 'failed' ? short(body.error, 500) || 'No reason was given.' : null,
+     trigger, model, count(body.tokens_in), count(body.tokens_out)],
   );
   await audit(db, {
     orgId: ctx.orgId,
@@ -112,7 +119,7 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
     targetType: 'skill',
     targetId: skill?.id,
     source: 'runner',
-    detail: { job: jobName, skill: skillName, version, ...(period ? { period } : {}), ...(matches ? {} : { warning: 'skill files did not match the approved version' }) },
+    detail: { job: jobName, skill: skillName, version, ...(period ? { period } : {}), ...(trigger === 'schedule' ? { started: 'on a schedule' } : {}), ...(matches ? {} : { warning: 'skill files did not match the approved version' }) },
   });
   return { id: row.rows[0]!.id, matches_published: matches };
 }
@@ -120,7 +127,7 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
 export async function listRuns(db: Db, skillId?: string) {
   const r = await db.query(
     `select r.id, r.skill_id, r.skill_name, r.skill_version, r.matches_published, r.job_name, r.period, r.status, r.started_at, r.duration_ms,
-            r.computer, r.sources, r.outputs, r.error, u.display_name as person,
+            r.computer, r.sources, r.outputs, r.error, r.trigger, r.model, r.tokens_in, r.tokens_out, u.display_name as person,
             (select published_version from skills s where s.id = r.skill_id) as published_version
        from job_runs r left join users u on u.id = r.user_id
       where ($1::uuid is null or r.skill_id = $1)
@@ -142,7 +149,7 @@ export function runnerRoutes(bearer: express.RequestHandler): express.Router {
   });
   const safely = (handler: (req: express.Request, res: express.Response) => Promise<void>): express.RequestHandler => (req, res) => {
     handler(req, res).catch((err) => {
-      if (err instanceof ReportError) return void res.status(400).json({ error: err.message });
+      if (err instanceof ReportError || err instanceof InputError) return void res.status(400).json({ error: err.message });
       console.error(err);
       res.status(500).json({ error: 'Something went wrong on the server.' });
     });
@@ -176,6 +183,19 @@ export function runnerRoutes(bearer: express.RequestHandler): express.Router {
     const ctx = who(req);
     const body = { ...(req.body ?? {}), computer: (req.body ?? {}).computer ?? ctx.computer };
     res.status(201).json(await withTenant(ctx.userId, ctx.orgId, (db) => reportRun(db, ctx, body)));
+  }));
+
+  // The keyless sign-in IDs an admin entered. Identifiers only; there is no key here to hand out.
+  router.get('/vendor', safely(async (req, res) => {
+    const ctx = who(req);
+    const f = await withTenant(ctx.userId, ctx.orgId, (db) => getFederation(db));
+    if (!f) return void res.status(404).json({ error: 'Keyless sign-in has not been set up for this organization.' });
+    res.json(f);
+  }));
+
+  router.post('/heartbeat', express.json({ limit: '64kb' }), safely(async (req, res) => {
+    const ctx = who(req);
+    res.json(await withTenant(ctx.userId, ctx.orgId, (db) => heartbeat(db, ctx, (req.body ?? {}) as Record<string, unknown>)));
   }));
 
   // A report that is too large or is not JSON gets a short refusal, not a stack trace.

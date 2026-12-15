@@ -20,7 +20,15 @@ export const dir = (...parts: string[]) => {
   return p;
 };
 
-export class Refused extends Error {}
+/**
+ * A plain-words "no". `reported` is the version of the reason that is safe to send to end2end
+ * when the full one may carry a folder path or a database's own message, which can quote data.
+ */
+export class Refused extends Error {
+  constructor(message: string, public reported?: string) {
+    super(message);
+  }
+}
 
 export const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 

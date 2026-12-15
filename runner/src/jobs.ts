@@ -4,6 +4,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFile
 import path from 'node:path';
 import { api } from './auth.js';
 import { pythonFor, runPython } from './python.js';
+import { type Schedule, validateSchedule } from './schedule.js';
 import { skillDir, skillMeta, syncSkills, verifySkill } from './skills.js';
 import { type Source, type SourceResult, runSource, validateSource } from './sources.js';
 import { COMPUTER, Refused, SLUG, dir, exists, inside, readJson, writeJson } from './store.js';
@@ -14,7 +15,15 @@ export interface Job {
   description: string;
   output_folder: string;
   sources: Source[];
+  /** When the unattended runner starts this job by itself. A job without one only runs when someone asks. */
+  schedule?: Schedule;
   updated_at: string;
+}
+
+/** How a run was started and what did the work. Reported with the run; names and counts only. */
+export interface RunMeta {
+  trigger: 'person' | 'schedule';
+  model?: string;
 }
 
 interface RunState {
@@ -26,6 +35,7 @@ interface RunState {
   started_at: string;
   sources: SourceResult[];
   data_files: string[];
+  meta?: RunMeta;
   finished?: boolean;
 }
 
@@ -55,7 +65,8 @@ export function saveJob(input: Record<string, unknown>): Job {
   if (sources.length === 0) throw new Refused('A job needs at least one source.');
   if (sources.length > 12) throw new Refused('A job can have at most 12 sources.');
   if (new Set(sources.map((s) => s.name)).size !== sources.length) throw new Refused('Each source in a job needs its own name.');
-  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, updated_at: new Date().toISOString() };
+  const schedule = input.schedule === undefined || input.schedule === null ? undefined : validateSchedule(input.schedule);
+  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), updated_at: new Date().toISOString() };
   writeJson(jobFile(name), job);
   return job;
 }
@@ -74,7 +85,7 @@ function runPaths(run: string) {
 }
 
 /** Make a run folder, bring in what the job saved last time, and pull every source. */
-export async function startRun(jobName: string, periodInput?: string) {
+export async function startRun(jobName: string, periodInput?: string | null, meta?: RunMeta) {
   const job = getJob(jobName);
   const period = periodInput ? String(periodInput).trim() : null;
   if (period && !PERIOD.test(period)) throw new Refused('period must look like 2026-02.');
@@ -105,7 +116,7 @@ export async function startRun(jobName: string, periodInput?: string) {
     }
   }
   const results: SourceResult[] = [];
-  const state: RunState = { job: job.name, skill: job.skill, skill_version: skill.version, fingerprint: skill.fingerprint, period, started_at: started.toISOString(), sources: results, data_files: [] };
+  const state: RunState = { job: job.name, skill: job.skill, skill_version: skill.version, fingerprint: skill.fingerprint, period, started_at: started.toISOString(), sources: results, data_files: [], ...(meta ? { meta } : {}) };
   try {
     for (const s of job.sources) {
       const r = await runSource(s, period, root);
@@ -114,7 +125,8 @@ export async function startRun(jobName: string, periodInput?: string) {
     }
   } catch (err) {
     writeJson(path.join(root, '.run.json'), state);
-    await finishRun(`${job.name}/${stamp}`, { status: 'failed', error: (err as Error).message }).catch(() => {});
+    // end2end gets the version of the reason with no folder path and no database message in it.
+    await finishRun(`${job.name}/${stamp}`, { status: 'failed', error: (err as Refused).reported ?? (err as Error).message }).catch(() => {});
     throw err;
   }
   writeJson(path.join(root, '.run.json'), state);
@@ -179,7 +191,7 @@ export async function runScript(run: string, script: string, args: unknown[]) {
 }
 
 /** Deliver the outputs, keep what the job should remember, and tell end2end that the run happened. */
-export async function finishRun(run: string, input: { status?: string; outputs?: unknown; save?: unknown; error?: string }) {
+export async function finishRun(run: string, input: { status?: string; outputs?: unknown; save?: unknown; error?: string; tokens_in?: number; tokens_out?: number }) {
   const { root, state, job } = runPaths(run);
   if (state.finished) throw new Refused('This run is already finished.');
   const status = input.status === 'failed' ? 'failed' : 'succeeded';
@@ -216,6 +228,8 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
     started_at: state.started_at, duration_ms: Date.now() - new Date(state.started_at).getTime(), computer: COMPUTER,
     sources: state.sources.map((s) => ({ name: s.name, kind: s.kind, rows: s.rows })), outputs: delivered.map((d) => path.basename(d)),
     ...(status === 'failed' ? { error: String(input.error ?? '').slice(0, 500) } : {}),
+    ...(state.meta ? { trigger: state.meta.trigger, ...(state.meta.model ? { model: state.meta.model } : {}) } : {}),
+    ...(Number.isInteger(input.tokens_in) ? { tokens_in: input.tokens_in } : {}), ...(Number.isInteger(input.tokens_out) ? { tokens_out: input.tokens_out } : {}),
   };
   let reported = false;
   let matches: boolean | null = null;
@@ -228,6 +242,24 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
   }
   if (!reported) writeJson(path.join(dir('unsent'), `${run.replace('/', '--')}.json`), report);
   return { status, delivered, kept_for_next_time: kept, reported_to_end2end: reported, ran_the_approved_version: matches, what_was_reported: report };
+}
+
+/** A run that could not even start (no sign-in to the AI vendor, say) is still a failed run, and end2end is told. */
+export async function reportFailedStart(jobName: string, period: string | null, reason: string, meta: RunMeta): Promise<boolean> {
+  const job = getJob(jobName);
+  let skill;
+  try {
+    skill = skillMeta(job.skill);
+  } catch {
+    return false;
+  }
+  const report = {
+    job: job.name, skill: job.skill, skill_version: skill.version, fingerprint: skill.fingerprint, period, status: 'failed', started_at: new Date().toISOString(), duration_ms: 0,
+    computer: COMPUTER, sources: [], outputs: [], error: reason.slice(0, 500), trigger: meta.trigger, ...(meta.model ? { model: meta.model } : {}),
+  };
+  const res = await api('/runner/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(report) }).catch(() => null);
+  if (!res?.ok) writeJson(path.join(dir('unsent'), `${job.name}--failed-start-${Date.now()}.json`), report);
+  return Boolean(res?.ok);
 }
 
 /** Reports that could not be sent at the time (offline, signed out) go out with the next sync. */

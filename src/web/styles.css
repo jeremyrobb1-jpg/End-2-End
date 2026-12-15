@@ -3245,3 +3245,24 @@ fieldset.field .check {
     animation: none;
   }
 }
+
+/* Commands shown inside setup steps. */
+.table td code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+/* What each runner machine said the last time it tried the keyless sign-in. */
+.keyless-checks {
+  margin: 16px auto;
+  max-width: 62ch;
+}
+
+.notice.inline.center.spaced {
+  margin-top: 40px;
+}

@@ -70,6 +70,23 @@ Rules the runner holds itself to, each covered in `tests/runner.test.ts`:
 
 Not yet verified: the extension has been driven end to end by a stand-in MCP client on Linux, not installed in Claude Desktop on Windows, and the SQL Server path (`runner/src/sources.ts`, Windows PowerShell with `System.Data.SqlClient`) has never run against a real server. Power BI semantic models are refused with a message; they are not built.
 
+## The unattended runner
+
+The same runner with no person and no Claude Desktop: one file (`/downloads/end2end-runner-service.mjs`, built from `runner/src/service.ts`) that runs on an always-on machine the company owns. Staff computers can be off.
+
+```
+node end2end-runner-service.mjs signin          # prints a link; approve it in a browser on the machine
+node end2end-runner-service.mjs check           # proves keyless sign-in to Claude; asks Claude nothing
+node end2end-runner-service.mjs add-job job.json
+node end2end-runner-service.mjs serve           # stays running and follows the schedules
+```
+
+- **Keyless sign-in.** No API key exists on the machine or in end2end. The machine gets an identity token from the company's own identity provider (an Azure managed identity, or a token file), and exchanges it at `POST /v1/oauth/token` for a Claude token that expires by itself (Workload Identity Federation). An admin enters the organization, rule and service-account IDs once on the Vendors screen; none is a secret, and the form refuses anything shaped like a key.
+- **Schedules.** A job may carry `schedule: { cadence, time, timezone, day | weekday, period }`. Times are worked out in the job's own time zone. A run missed while the machine was off is made up once when it comes back, for the month it was scheduled for.
+- **The run.** Claude is given the same small tool set as the desktop extension and the same limits: approved scripts only, no reading of source data, paths inside the run folder. A token that expires mid-run is replaced without anyone; a busy service is retried.
+- **What end2end hears.** The run summary (now with how it was started, the model, and token counts), and a check-in once a minute listing job names and next run times. When a source fails, end2end gets the source name and an error code; the folder path and the database's own message stay on the machine. When Claude gives up, its reason stays on the machine.
+- **What it does not do yet.** Sign-in was tested against stand-ins for Microsoft and Anthropic (`tests/fake-keyless.ts`), never the real services. Only Claude is supported for unattended runs. A failed run is not retried. There is no Windows service installer: start `serve` from Task Scheduler or systemd. Keyless sign-in from a machine outside Azure is undocumented by Anthropic and untested here.
+
 ## Run locally
 
 ```

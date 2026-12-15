@@ -310,6 +310,69 @@ export function Assistants({ me }: { me: Me }) {
         <p className="hint center">Skills with scripts need Python 3.9 or newer on the computer. SQL Server sources need Windows.</p>
       </section>
 
+      <section className="section" aria-labelledby="unattended-h">
+        <h2 id="unattended-h">Run skills on a schedule, with nobody there</h2>
+        <p className="section-lead">
+          The unattended runner is a small background program for one always-on machine in your company, such as a server or a machine in your own Azure
+          account. It follows each job's schedule, signs in to Claude with no API key, and saves the result to a folder you choose. Staff computers can all
+          be off.
+        </p>
+        <p className="section-lead">
+          Your data goes from that machine to Claude and nowhere else. end2end receives a record that a run happened, and a check-in once a minute so
+          you can see the machine is alive.
+        </p>
+        <p className="center download-line">
+          <a className="button" href="/downloads/end2end-runner-service.mjs" download>
+            Download the unattended runner
+          </a>
+        </p>
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">Step</th>
+              <th scope="col">What your IT does, once</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Prepare the machine</td>
+              <td>
+                Pick an always-on machine that can reach your data. Install Node.js 18 or later, and Python if your skills use scripts. On Azure, switch
+                on a managed identity for it.
+              </td>
+            </tr>
+            <tr>
+              <td>Allow it in Claude</td>
+              <td>
+                In the Claude Console, under Workload identity, connect your identity provider and add a rule for this machine. Then enter the IDs on the{' '}
+                <Link to="/admin/vendors">Vendors page</Link> under keyless sign-in.
+              </td>
+            </tr>
+            <tr>
+              <td>Connect it to end2end</td>
+              <td>
+                Run <code>node end2end-runner-service.mjs signin</code> on the machine and approve in the browser. Then{' '}
+                <code>node end2end-runner-service.mjs check</code> confirms Claude accepts the machine.
+              </td>
+            </tr>
+            <tr>
+              <td>Add jobs</td>
+              <td>
+                Save each job with <code>add-job</code>: the skill, where the data comes from, the output folder and the schedule. A job set up with
+                Claude on a PC can be copied across as it is.
+              </td>
+            </tr>
+            <tr>
+              <td>Leave it running</td>
+              <td>
+                Start <code>node end2end-runner-service.mjs serve</code> when the machine starts. Each run, and the machine itself, appears under{' '}
+                <Link to="/runs">Runs</Link>.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
       <section className="section" aria-labelledby="scope-h">
         <h2 id="scope-h">What a connected assistant can do</h2>
         <table className="table">

@@ -116,7 +116,11 @@ async function runPostgres(s: Extract<Source, { kind: 'postgres' }>, query: stri
     return { rows: res.rows.length, columns };
   } catch (err) {
     if (err instanceof Refused) throw err;
-    throw new Refused(`${s.name}: the database refused the query or the connection: ${(err as Error).message}`);
+    const code = typeof (err as { code?: unknown }).code === 'string' ? ` (code ${(err as { code: string }).code})` : '';
+    throw new Refused(
+      `${s.name}: the database refused the query or the connection: ${(err as Error).message}`,
+      `${s.name}: the database refused the query or the connection${code}. The database's own message is kept on the machine that ran it.`,
+    );
   } finally {
     await client.end().catch(() => {});
   }
@@ -209,7 +213,7 @@ function runSqlServer(s: Extract<Source, { kind: 'sqlserver' }>, query: string, 
       if (code !== 0 || !m) {
         const why = stderr.replace(/\s+/g, ' ').trim().slice(0, 600) || `PowerShell ended with code ${code}`;
         const hint = /certificate|trust/i.test(why) ? ' If this server uses a self-signed certificate, save the source again with trust_server_certificate set to true.' : '';
-        return reject(new Refused(`${s.name}: SQL Server refused the query or the connection: ${why}.${hint}`));
+        return reject(new Refused(`${s.name}: SQL Server refused the query or the connection: ${why}.${hint}`, `${s.name}: SQL Server refused the query or the connection. Its own message is kept on the machine that ran it.`));
       }
       resolve({ rows: Number(m[1]), columns: headerOf(out) });
     });
@@ -236,9 +240,9 @@ export async function runSource(s: Source, period: string | null, runDir: string
     try {
       size = statSync(from).size;
     } catch {
-      throw new Refused(`${s.name}: there is no file at ${from}.`);
+      throw new Refused(`${s.name}: there is no file at ${from}.`, `${s.name}: the file ${path.basename(from)} was not found in the folder the job points to.`);
     }
-    if (size > 200 * 1024 * 1024) throw new Refused(`${s.name}: ${from} is larger than 200 MB.`);
+    if (size > 200 * 1024 * 1024) throw new Refused(`${s.name}: ${from} is larger than 200 MB.`, `${s.name}: the file ${path.basename(from)} is larger than 200 MB.`);
     const file = `${s.name}${path.extname(from).toLowerCase()}`;
     copyFileSync(from, path.join(runDir, file));
     const isCsv = file.endsWith('.csv');

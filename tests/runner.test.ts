@@ -268,14 +268,15 @@ test('the next run starts with what the last one kept', async () => {
 
 test('a source that cannot be read fails the run and says why, without leaking the password', async () => {
   jobs.saveJob({ name: 'broken', skill: 'ledger-summary', output_folder: delivered, sources: [pgSource({ query: 'select * from erp.no_such_table' })] });
-  await assert.rejects(() => jobs.startRun('broken', '2026-02'), /database refused the query/);
+  await assert.rejects(() => jobs.startRun('broken', '2026-02'), /database refused the query.*no_such_table/s, 'the person at the computer sees the database\'s own message');
   jobs.saveJob({ name: 'nopass', skill: 'ledger-summary', output_folder: delivered, sources: [pgSource({ password_env: 'E2E_NOT_SET' })] });
   await assert.rejects(() => jobs.startRun('nopass', '2026-02'), /environment variable E2E_NOT_SET is not set/);
   const listed = await (await web(admin, 'GET', '/api/runs')).json();
   const rows = (listed.runs ?? listed) as { job_name: string; status: string; error: string | null }[];
   const broken = rows.find((r) => r.job_name === 'broken')!;
   assert.equal(broken.status, 'failed');
-  assert.match(broken.error!, /no_such_table/);
+  assert.match(broken.error!, /database refused the query or the connection \(code 42P01\)/);
+  assert.ok(!broken.error!.includes('no_such_table'), 'end2end is told which source failed and the error code, not the database\'s message');
   assert.ok(!JSON.stringify(rows).includes(process.env.E2E_ERP_PASSWORD!));
   // The database login cannot write even if the guard were bypassed: the source runs in a read-only transaction.
   const before = (await pool.query('select count(*)::int as n from erp.gl')).rows[0].n;

@@ -88,7 +88,7 @@ export async function beginSignIn(): Promise<string> {
       clearTimeout(timer);
       stop();
     };
-    if (url.searchParams.get('state') !== state) return finish(false, 'Sign-in failed', 'This link does not belong to the sign-in that was started. Start again from Claude.');
+    if (url.searchParams.get('state') !== state) return finish(false, 'Sign-in failed', 'This link does not belong to the sign-in that was started. Start the sign-in again.');
     const code = url.searchParams.get('code');
     if (!code) return finish(false, 'Not connected', 'You chose not to connect this computer. Nothing was changed.');
     form({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id: clientId, redirect_uri: redirect, resource: `${SERVER}/mcp` })
@@ -96,9 +96,9 @@ export async function beginSignIn(): Promise<string> {
         if (!r.ok) throw new Error(`end2end answered ${r.status}`);
         const t = (await r.json()) as { access_token: string; refresh_token: string; expires_in: number };
         writeJson(FILE, { server: SERVER, client_id: clientId, access_token: t.access_token, refresh_token: t.refresh_token, expires_at: Date.now() + t.expires_in * 1000 } satisfies Saved, 0o600);
-        finish(true, 'This computer is connected', 'You can close this tab and go back to Claude.');
+        finish(true, 'This computer is connected', 'You can close this tab.');
       })
-      .catch((err: Error) => finish(false, 'Sign-in failed', `${err.message}. Start again from Claude.`));
+      .catch((err: Error) => finish(false, 'Sign-in failed', `${err.message}. Start the sign-in again.`));
   });
   openBrowser(authorize.href);
   return authorize.href;

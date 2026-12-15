@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { type JobRun, formatWhen, useJson } from './api';
+import { useEffect, useState } from 'react';
+import { type JobRun, type RunnerMachine, formatWhen, useJson } from './api';
 
 const seconds = (ms: number) => (ms < 1000 ? 'under 1 s' : ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
@@ -58,8 +59,12 @@ export function RunsTable({ runs, showSkill }: { runs: JobRun[]; showSkill: bool
               )}
             </td>
             <td>
-              {r.person ?? <span className="muted">Unknown</span>}
+              <span className="nowrap">{r.trigger === 'schedule' ? 'On a schedule' : (r.person ?? <span className="muted">Unknown</span>)}</span>
               {r.computer ? <span className="sub">{r.computer}</span> : null}
+              {r.model ? <span className="sub nowrap">{r.model}</span> : null}
+              {typeof r.tokens_in === 'number' && typeof r.tokens_out === 'number' && r.tokens_in + r.tokens_out > 0 ? (
+                <span className="sub nowrap">{(r.tokens_in + r.tokens_out).toLocaleString('en-US')} tokens</span>
+              ) : null}
             </td>
           </tr>
         ))}
@@ -68,18 +73,90 @@ export function RunsTable({ runs, showSkill }: { runs: JobRun[]; showSkill: bool
   );
 }
 
+const ago = (seconds: number) =>
+  seconds < 90 ? `${Math.max(seconds, 1)} s ago` : seconds < 5400 ? `${Math.round(seconds / 60)} min ago` : seconds < 172_800 ? `${Math.round(seconds / 3600)} hours ago` : `${Math.round(seconds / 86_400)} days ago`;
+
+/** The always-on machines that run jobs with nobody present: alive or not, and what each will run next. */
+export function RunnerMachines({ machines }: { machines: RunnerMachine[] }) {
+  const now = Date.now();
+  return (
+    <section className="section" aria-labelledby="machines-h">
+      <h2 id="machines-h">Runner machines</h2>
+      <p className="section-lead">Each always-on machine that runs scheduled jobs checks in once a minute. A machine that goes quiet, or a job that is overdue, shows here.</p>
+      <table className="table">
+        <thead>
+          <tr>
+            <th scope="col">Machine</th>
+            <th scope="col">Status</th>
+            <th scope="col">Sign-in to Claude</th>
+            <th scope="col">Scheduled jobs</th>
+          </tr>
+        </thead>
+        <tbody>
+          {machines.map((m) => {
+            const alive = m.seconds_since_seen < 180;
+            return (
+              <tr key={m.id}>
+                <td>
+                  {m.computer}
+                  <span className="sub">Runner {m.version || 'version unknown'}</span>
+                  {m.signed_in_by ? <span className="sub">Connected by {m.signed_in_by}</span> : null}
+                </td>
+                <td className={alive ? 'pass' : 'fail'}>
+                  {alive ? 'Running' : 'Not responding'}
+                  <span className="sub">Last checked in {ago(m.seconds_since_seen)}</span>
+                </td>
+                <td className={m.keyless === 'ok' ? 'pass' : m.keyless ? 'fail' : 'muted'}>{m.keyless === 'ok' ? 'Working, no key stored' : m.keyless || 'Not checked yet'}</td>
+                <td>
+                  {m.jobs.length === 0 ? (
+                    <span className="muted">Nothing scheduled</span>
+                  ) : (
+                    <ul className="plain-list">
+                      {m.jobs.map((j) => {
+                        const overdue = !j.running && j.next_run_at !== null && new Date(j.next_run_at).getTime() < now - 10 * 60_000;
+                        return (
+                          <li key={j.name}>
+                            {j.name}
+                            <span className="sub">{j.schedule}</span>
+                            <span className={`sub ${j.running ? 'waiting' : overdue ? 'fail' : ''}`}>
+                              {j.running ? 'Running now' : j.next_run_at ? `${overdue ? 'Overdue since' : 'Next run'} ${formatWhen(j.next_run_at)}` : 'No next run'}
+                            </span>
+                            {j.last_status ? <span className={`sub ${j.last_status === 'succeeded' ? '' : 'fail'}`}>Last run {j.last_status === 'succeeded' ? 'succeeded' : 'failed'}{j.last_run_at ? `, ${formatWhen(j.last_run_at)}` : ''}</span> : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 export function Runs() {
-  const runs = useJson<{ runs: JobRun[] }>('/api/runs');
+  // The page keeps itself current, so a run that just finished or a machine that just went quiet shows without a reload.
+  const [beat, setBeat] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setBeat((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const runs = useJson<{ runs: JobRun[] }>(`/api/runs?r=${beat}`);
+  const machines = useJson<{ runners: RunnerMachine[] }>(`/api/runners?r=${beat}`);
   return (
     <>
       <header className="page-head">
         <h1>Runs</h1>
-        <p>Every time a skill was run on someone's computer by the end2end local runner, and whether it ran the approved version.</p>
+        <p>Every time a skill was run by the end2end runner, by a person or on a schedule, and whether it ran the approved version.</p>
       </header>
       <p className="notice inline center" role="note">
-        A run happens on the person's own computer. end2end is sent this summary and nothing else: names, row counts and timings. The data itself never
-        leaves that computer for end2end.
+        A run happens on your own machines. end2end is sent this summary and nothing else: names, row counts and timings. The data itself never leaves
+        your machines for end2end.
       </p>
+      {machines.state === 'ready' && machines.data.runners.length > 0 ? <RunnerMachines machines={machines.data.runners} /> : null}
       {runs.state === 'loading' ? (
         <p className="state">Loading…</p>
       ) : runs.state === 'error' ? (
@@ -90,11 +167,15 @@ export function Runs() {
         <div className="empty">
           <h2>No runs yet</h2>
           <p>
-            Install the local runner from the <Link to="/admin/assistants">Assistants page</Link>, then ask Claude on that computer to run a job.
+            Install a runner from the <Link to="/admin/assistants">Assistants page</Link>: the local runner to run a job by hand with Claude, or the
+            unattended runner to run jobs on a schedule.
           </p>
         </div>
       ) : (
-        <RunsTable runs={runs.data.runs} showSkill />
+        <section className="section" aria-labelledby="every-run-h">
+          <h2 id="every-run-h">Every run</h2>
+          <RunsTable runs={runs.data.runs} showSkill />
+        </section>
       )}
     </>
   );

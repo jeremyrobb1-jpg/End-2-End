@@ -42,6 +42,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'vendor.connected': 'Vendor connected',
   'vendor.disconnected': 'Vendor disconnected',
   'vendor.settings_changed': 'Vendor settings changed',
+  'vendor.keyless_saved': 'Keyless sign-in set up',
+  'vendor.keyless_removed': 'Keyless sign-in removed',
   'vendor.new_model': 'New model noticed',
   'skill.deployed': 'Skill deployed',
   'skill.deploy_failed': 'Deploy failed',
