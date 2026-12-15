@@ -1,5 +1,6 @@
 # Render Blueprint: one web service and one Postgres database.
-# Free plans while building and testing; see the plan doc for go-live sizing.
+# The web service is on the always-on Starter plan ($7/month) so assistants and
+# background checks never hit a sleeping instance. The database is still free.
 databases:
   - name: end2end-db
     plan: free
@@ -10,7 +11,7 @@ services:
   - type: web
     name: end2end
     runtime: node
-    plan: free
+    plan: starter
     region: ohio
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
@@ -20,3 +21,6 @@ services:
         fromDatabase:
           name: end2end-db
           property: connectionString
+      # Encrypts each organization's vendor API keys at rest. Generated once by Render.
+      - key: SECRETS_KEY
+        generateValue: true
