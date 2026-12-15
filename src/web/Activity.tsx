@@ -30,6 +30,21 @@ export const ACTION_LABEL: Record<string, string> = {
   'connection.changed': 'Connection changed',
   'connection.deleted': 'Connection deleted',
   'audit.exported': 'Audit report exported',
+  'skill.synced': 'Skill synced to a computer',
+  'job.run_succeeded': 'Job run',
+  'job.run_failed': 'Job run failed',
+  'vendor.connected': 'Vendor connected',
+  'vendor.disconnected': 'Vendor disconnected',
+  'vendor.settings_changed': 'Vendor settings changed',
+  'vendor.new_model': 'New model noticed',
+  'skill.deployed': 'Skill deployed',
+  'skill.deploy_failed': 'Deploy failed',
+  'skill.drift_detected': 'Drift detected at a vendor',
+  'test.created': 'Test added',
+  'test.changed': 'Test changed',
+  'test.deleted': 'Test deleted',
+  'test.run_started': 'Tests started',
+  'test.golden_accepted': 'Golden answer accepted',
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -37,6 +52,7 @@ const SOURCE_LABEL: Record<string, string> = {
   mcp: 'Assistant',
   api: 'API',
   system: 'System',
+  runner: 'Local runner',
 };
 
 function describeDetail(e: AuditEvent): string {
@@ -74,6 +90,7 @@ export function Activity({ me }: { me: Me }) {
           <option value="">All</option>
           <option value="web">Web app</option>
           <option value="mcp">Assistant</option>
+          <option value="runner">Local runner</option>
           <option value="system">System</option>
         </select>
         <label htmlFor="a-from">From</label>

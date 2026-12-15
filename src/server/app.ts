@@ -51,6 +51,7 @@ import {
 } from './evals.js';
 import { activityCsv, listActivity, readFilter, reviewTrailCsv } from './reports.js';
 import { inBackground } from './background.js';
+import { listRuns } from './runner.js';
 import { secretsAvailable } from './secrets.js';
 import { VENDORS, isVendor } from './vendors.js';
 import { isolationStatus, pool, withTenant } from './db.js';
@@ -506,6 +507,13 @@ export function createApp() {
     const tested: string[] = [];
     for (const v of vendors) if (isVendor(v)) tested.push(...(await checkForNewModels(orgId, v)));
     return c.json({ drifted, newModelsTested: tested });
+  });
+
+  app.get('/api/runs', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const skill = c.req.query('skill');
+    if (skill && !UUID.test(skill)) return c.json({ error: 'not found' }, 404);
+    return c.json({ runs: await withTenant(userId, orgId, (db) => listRuns(db, skill)) });
   });
 
   app.get('/api/attention', async (c) => {

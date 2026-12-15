@@ -6,6 +6,7 @@ import { Assistants, ConnectApproval } from './Assistants';
 import { Setup, SignIn } from './Auth';
 import { Library } from './Library';
 import { People, Reviews } from './People';
+import { Runs } from './Runs';
 import { SkillPage } from './SkillPage';
 import { Vendors } from './Vendors';
 import { type Attention, type AuthState, type Health, type Loaded, type Me, type Review, postJson, useJson } from './api';
@@ -135,6 +136,7 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
               {waiting > 0 ? <span className="count-badge">{waiting}</span> : null}
             </NavLink>
             <NavLink to="/assistants">Assistants</NavLink>
+            <NavLink to="/runs">Runs</NavLink>
             <NavLink to="/vendors">Vendors</NavLink>
             <NavLink to="/people">People</NavLink>
             <NavLink to="/activity">Activity</NavLink>
@@ -158,6 +160,7 @@ function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           <Route path="/skills/:id" element={<SkillPage />} />
           <Route path="/reviews" element={<Reviews />} />
           <Route path="/assistants" element={<Assistants me={me} />} />
+          <Route path="/runs" element={<Runs />} />
           <Route path="/vendors" element={<Vendors me={me} />} />
           <Route path="/account" element={<Account me={me} />} />
           <Route path="/people" element={<People me={me} />} />

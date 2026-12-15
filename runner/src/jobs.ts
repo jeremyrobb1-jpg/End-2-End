@@ -1,0 +1,236 @@
+// Saved jobs and their runs. A job is: which skill, where the data comes from,
+// and where the result goes. It is set up once and run again each period.
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { api } from './auth.js';
+import { pythonFor, runPython } from './python.js';
+import { skillDir, skillMeta, verifySkill } from './skills.js';
+import { type Source, type SourceResult, runSource, validateSource } from './sources.js';
+import { COMPUTER, Refused, SLUG, dir, exists, inside, readJson, writeJson } from './store.js';
+
+export interface Job {
+  name: string;
+  skill: string;
+  description: string;
+  output_folder: string;
+  sources: Source[];
+  updated_at: string;
+}
+
+interface RunState {
+  job: string;
+  skill: string;
+  skill_version: number;
+  fingerprint: string;
+  period: string | null;
+  started_at: string;
+  sources: SourceResult[];
+  data_files: string[];
+  finished?: boolean;
+}
+
+const jobDir = (name: string) => path.join(dir('jobs'), name);
+const jobFile = (name: string) => path.join(jobDir(name), 'job.json');
+
+export function listJobs(): Job[] {
+  return readdirSync(dir('jobs'))
+    .map((n) => readJson<Job>(jobFile(n)))
+    .filter((j): j is Job => Boolean(j?.name));
+}
+
+export function getJob(name: string): Job {
+  const j = SLUG.test(name) ? readJson<Job>(jobFile(name)) : null;
+  if (!j) throw new Refused(`There is no job named "${name}". Call list_jobs.`);
+  return j;
+}
+
+export function saveJob(input: Record<string, unknown>): Job {
+  const name = String(input.name ?? '').trim();
+  if (!SLUG.test(name)) throw new Refused('A job name must be lowercase letters, digits and hyphens, such as month-end-deck.');
+  const skill = String(input.skill ?? '').trim();
+  skillMeta(skill);
+  const output = String(input.output_folder ?? '').trim();
+  if (!output || !path.isAbsolute(output)) throw new Refused('output_folder must be the full path of a folder on this computer, where finished files are saved.');
+  const sources = (Array.isArray(input.sources) ? input.sources : []).map(validateSource);
+  if (sources.length === 0) throw new Refused('A job needs at least one source.');
+  if (sources.length > 12) throw new Refused('A job can have at most 12 sources.');
+  if (new Set(sources.map((s) => s.name)).size !== sources.length) throw new Refused('Each source in a job needs its own name.');
+  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, updated_at: new Date().toISOString() };
+  writeJson(jobFile(name), job);
+  return job;
+}
+
+// --------------------------------------------------------------------- runs
+
+const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function runPaths(run: string) {
+  const [job, stamp] = String(run).split('/');
+  if (!job || !stamp || !SLUG.test(job) || !/^[0-9A-Za-z._-]{1,60}$/.test(stamp)) throw new Refused('That is not a run id. Use the run id that start_run returned.');
+  const root = path.join(jobDir(job), 'runs', stamp);
+  const state = readJson<RunState>(path.join(root, '.run.json'));
+  if (!state) throw new Refused(`There is no run ${run}.`);
+  return { root, state, job };
+}
+
+/** Make a run folder, bring in what the job saved last time, and pull every source. */
+export async function startRun(jobName: string, periodInput?: string) {
+  const job = getJob(jobName);
+  const period = periodInput ? String(periodInput).trim() : null;
+  if (period && !PERIOD.test(period)) throw new Refused('period must look like 2026-02.');
+  const skill = verifySkill(job.skill);
+  const started = new Date();
+  const stamp = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')}${period ? `-${period}` : ''}`;
+  const root = path.join(jobDir(job.name), 'runs', stamp);
+  mkdirSync(root, { recursive: true });
+
+  const saved = path.join(jobDir(job.name), 'saved');
+  const carried: string[] = [];
+  if (exists(saved)) {
+    for (const f of readdirSync(saved)) {
+      copyFileSync(path.join(saved, f), path.join(root, f));
+      carried.push(f);
+    }
+  }
+  const results: SourceResult[] = [];
+  const state: RunState = { job: job.name, skill: job.skill, skill_version: skill.version, fingerprint: skill.fingerprint, period, started_at: started.toISOString(), sources: results, data_files: [] };
+  try {
+    for (const s of job.sources) {
+      const r = await runSource(s, period, root);
+      results.push(r);
+      state.data_files.push(r.file);
+    }
+  } catch (err) {
+    writeJson(path.join(root, '.run.json'), state);
+    await finishRun(`${job.name}/${stamp}`, { status: 'failed', error: (err as Error).message }).catch(() => {});
+    throw err;
+  }
+  writeJson(path.join(root, '.run.json'), state);
+  return { run: `${job.name}/${stamp}`, folder: root, skill: job.skill, skill_version: skill.version, period, sources: results, carried_over: carried };
+}
+
+const visible = (root: string) => readdirSync(root).filter((f) => !f.startsWith('.'));
+
+export function listRunFiles(run: string) {
+  const { root, state } = runPaths(run);
+  return visible(root).map((f) => ({ file: f, bytes: statSync(path.join(root, f)).size, source_data: state.data_files.includes(f) }));
+}
+
+export function readRunFile(run: string, file: string): string {
+  const { root, state } = runPaths(run);
+  const full = inside(root, file);
+  if (state.data_files.includes(path.relative(root, full))) {
+    throw new Refused(`${file} is source data. It stays on this computer and is not shown here. Work from the column names start_run returned and from what the skill's scripts print.`);
+  }
+  if (!exists(full)) throw new Refused(`There is no file ${file} in this run. Files: ${visible(root).join(', ')}`);
+  if (statSync(full).size > 300_000) throw new Refused(`${file} is too large to read here. Have a script print the part you need.`);
+  const data = readFileSync(full);
+  if (data.subarray(0, 8000).includes(0)) throw new Refused(`${file} is a binary file.`);
+  return data.toString('utf8');
+}
+
+export function writeRunFile(run: string, file: string, content: string) {
+  const { root, state } = runPaths(run);
+  if (state.finished) throw new Refused('This run is finished. Start a new one.');
+  const full = inside(root, file);
+  const rel = path.relative(root, full);
+  if (state.data_files.includes(rel)) throw new Refused(`${file} is source data and cannot be overwritten.`);
+  if (rel.startsWith('.')) throw new Refused('That file name is reserved.');
+  if (typeof content !== 'string' || content.length > 500_000) throw new Refused('The content is missing or larger than 500,000 characters.');
+  mkdirSync(path.dirname(full), { recursive: true });
+  writeFileSync(full, content);
+  return { file: rel, bytes: Buffer.byteLength(content) };
+}
+
+/** Run one of the approved skill's scripts in the run folder. Nothing else can be executed through the runner. */
+export async function runScript(run: string, script: string, args: unknown[]) {
+  const { root, state } = runPaths(run);
+  if (state.finished) throw new Refused('This run is finished. Start a new one.');
+  const skill = verifySkill(state.skill);
+  if (skill.fingerprint !== state.fingerprint) throw new Refused(`${state.skill} was updated after this run started. Start a new run so one approved version is used throughout.`);
+  const entry = skill.files.find((f) => f.path === script);
+  if (!entry || !/^scripts\/[A-Za-z0-9_./-]+\.py$/.test(script)) {
+    const scripts = skill.files.map((f) => f.path).filter((p) => p.startsWith('scripts/') && p.endsWith('.py'));
+    throw new Refused(`${script} is not a script of ${state.skill}. Its scripts: ${scripts.join(', ') || 'none'}`);
+  }
+  if (!Array.isArray(args) || args.length > 40) throw new Refused('args must be a list of at most 40 values.');
+  const clean = args.map((a) => {
+    const s = String(a);
+    if (s.length > 500 || s.includes('\0')) throw new Refused('An argument is too long.');
+    if (path.isAbsolute(s) || /^[A-Za-z]:/.test(s) || s.startsWith('\\') || s.split(/[\\/]/).includes('..')) throw new Refused(`Argument "${s}" points outside the run folder. Use file names inside the run folder.`);
+    return s;
+  });
+  const python = await pythonFor(skill);
+  const r = await runPython(python, path.join(skillDir(state.skill), ...script.split('/')), clean, root);
+  const out = r.out.length > 30_000 ? `[earlier output cut]\n${r.out.slice(-30_000)}` : r.out;
+  return { exit_code: r.code, timed_out: r.timedOut, output: out, files: visible(root) };
+}
+
+/** Deliver the outputs, keep what the job should remember, and tell end2end that the run happened. */
+export async function finishRun(run: string, input: { status?: string; outputs?: unknown; save?: unknown; error?: string }) {
+  const { root, state, job } = runPaths(run);
+  if (state.finished) throw new Refused('This run is already finished.');
+  const status = input.status === 'failed' ? 'failed' : 'succeeded';
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+  const delivered: string[] = [];
+  const kept: string[] = [];
+  if (status === 'succeeded') {
+    const definition = getJob(job);
+    for (const f of list(input.outputs)) {
+      const full = inside(root, f);
+      if (!exists(full)) throw new Refused(`There is no file ${f} in this run to deliver.`);
+      mkdirSync(definition.output_folder, { recursive: true });
+      const target = path.join(definition.output_folder, path.basename(full));
+      copyFileSync(full, target);
+      delivered.push(target);
+    }
+    for (const f of list(input.save)) {
+      const full = inside(root, f);
+      const rel = path.relative(root, full);
+      if (state.data_files.includes(rel)) throw new Refused(`${f} is source data and is not kept between runs.`);
+      if (!exists(full)) throw new Refused(`There is no file ${f} in this run to keep.`);
+      const savedDir = path.join(jobDir(job), 'saved');
+      mkdirSync(savedDir, { recursive: true });
+      copyFileSync(full, path.join(savedDir, path.basename(full)));
+      kept.push(path.basename(full));
+    }
+  }
+  state.finished = true;
+  writeJson(path.join(root, '.run.json'), state);
+
+  // The whole report. Names, counts and times: nothing from inside the data.
+  const report = {
+    job, skill: state.skill, skill_version: state.skill_version, fingerprint: state.fingerprint, period: state.period, status,
+    started_at: state.started_at, duration_ms: Date.now() - new Date(state.started_at).getTime(), computer: COMPUTER,
+    sources: state.sources.map((s) => ({ name: s.name, kind: s.kind, rows: s.rows })), outputs: delivered.map((d) => path.basename(d)),
+    ...(status === 'failed' ? { error: String(input.error ?? '').slice(0, 500) } : {}),
+  };
+  let reported = false;
+  let matches: boolean | null = null;
+  try {
+    const res = await api('/runner/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(report) });
+    reported = res.ok;
+    if (res.ok) matches = ((await res.json()) as { matches_published: boolean }).matches_published;
+  } catch {
+    reported = false;
+  }
+  if (!reported) writeJson(path.join(dir('unsent'), `${run.replace('/', '--')}.json`), report);
+  return { status, delivered, kept_for_next_time: kept, reported_to_end2end: reported, ran_the_approved_version: matches, what_was_reported: report };
+}
+
+/** Reports that could not be sent at the time (offline, signed out) go out with the next sync. */
+export async function sendUnsent(): Promise<number> {
+  const folder = dir('unsent');
+  let sent = 0;
+  for (const f of readdirSync(folder)) {
+    const report = readJson<unknown>(path.join(folder, f));
+    if (!report) continue;
+    const res = await api('/runner/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(report) }).catch(() => null);
+    if (res?.ok) {
+      const { rmSync } = await import('node:fs');
+      rmSync(path.join(folder, f));
+      sent++;
+    }
+  }
+  return sent;
+}

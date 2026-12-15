@@ -1332,3 +1332,25 @@ button.link.muted {
 .run-detail .plain-list {
   margin-bottom: 16px;
 }
+
+/* A paragraph that introduces a section: centered and kept to a readable width, like the page lead. */
+.section-lead {
+  margin: 0 auto 12px;
+  max-width: 68ch;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--ink-muted);
+}
+
+.download-line {
+  margin: 20px 0;
+}
+
+a.button {
+  display: inline-block;
+  text-decoration: none;
+}
+
+a.button:hover {
+  color: #ffffff;
+}

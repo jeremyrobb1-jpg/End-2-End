@@ -77,7 +77,7 @@ export interface AuditInput {
   action: string;
   targetType?: string;
   targetId?: string;
-  source: 'web' | 'mcp' | 'api' | 'system';
+  source: 'web' | 'mcp' | 'api' | 'system' | 'runner';
   detail?: Record<string, unknown>;
 }
 

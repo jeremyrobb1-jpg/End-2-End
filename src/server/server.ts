@@ -9,6 +9,7 @@ import express from 'express';
 import type { Hono } from 'hono';
 import { buildMcpServer } from './mcp.js';
 import { AssistantAuth, SCOPE } from './oauth.js';
+import { runnerRoutes } from './runner.js';
 
 export function createServer(web: Hono<any>, publicUrl: string) {
   const base = new URL(publicUrl);
@@ -54,6 +55,9 @@ export function createServer(web: Hono<any>, publicUrl: string) {
   };
   app.get('/mcp', bearer, notAllowed);
   app.delete('/mcp', bearer, notAllowed);
+
+  // The local runner: skills down, run summaries up.
+  app.use('/runner', runnerRoutes(bearer));
 
   const webListener = getRequestListener(web.fetch);
   app.use((req, res) => {

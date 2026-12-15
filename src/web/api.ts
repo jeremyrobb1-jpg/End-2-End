@@ -243,6 +243,25 @@ export const RUN_LABEL: Record<RunStatus, { label: string; tone: string }> = {
   error: { label: 'Could not run', tone: 'fail' },
 };
 
+export interface JobRun {
+  id: string;
+  skill_id: string | null;
+  skill_name: string;
+  skill_version: number;
+  published_version: number | null;
+  matches_published: boolean;
+  job_name: string;
+  period: string | null;
+  status: 'succeeded' | 'failed';
+  started_at: string;
+  duration_ms: number;
+  computer: string;
+  sources: { name: string; kind: string; rows: number | null }[];
+  outputs: string[];
+  error: string | null;
+  person: string | null;
+}
+
 export interface AuditEvent {
   id: string;
   action: string;

@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { type CatalogConnection, type Me, deleteJson, formatWhen, postJson, useJson } from './api';
 
 interface Connection {
@@ -11,6 +12,7 @@ interface Connection {
 const CAN = [
   'List the skills you can see and read their files',
   'Propose a change or a new skill, which waits in Reviews for a person to approve',
+  'Record that a skill was run on your computer: names, counts and times, never the data',
 ];
 const CANNOT = ['Publish, approve or reject anything', 'Change people, roles or settings', 'See another organization\'s skills'];
 
@@ -260,6 +262,52 @@ export function Assistants({ me }: { me: Me }) {
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section className="section" aria-labelledby="runner-h">
+        <h2 id="runner-h">Run skills on this computer</h2>
+        <p className="section-lead">
+          The local runner is an extension for the Claude desktop app. It downloads the published skills, pulls data from SQL Server, PostgreSQL or
+          files on your computer, runs the skill's scripts there, and saves the result to a folder you choose.
+        </p>
+        <p className="section-lead">
+          Your data goes from your computer to Claude, the same as anything you attach to a chat. It is never sent to end2end, which only receives a
+          record that a run happened.
+        </p>
+        <p className="center download-line">
+          <a className="button" href="/downloads/end2end-runner.mcpb" download>
+            Download the local runner
+          </a>
+        </p>
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">Step</th>
+              <th scope="col">What to do</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Install</td>
+              <td>In the Claude desktop app, open Settings, then Extensions, and drag the downloaded file in. Keep the address it suggests.</td>
+            </tr>
+            <tr>
+              <td>Connect</td>
+              <td>Ask Claude to sign in to end2end. Your browser opens this site and you approve. No password is typed into Claude.</td>
+            </tr>
+            <tr>
+              <td>Set up a job</td>
+              <td>Tell Claude which skill to run, where the data comes from and where the result should go. It saves that as a job on your computer.</td>
+            </tr>
+            <tr>
+              <td>Run it</td>
+              <td>
+                Each period, ask Claude to run the job. The run appears under <Link to="/runs">Runs</Link> with row counts and file names only.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="hint center">Skills with scripts need Python 3.9 or newer on the computer. SQL Server sources need Windows.</p>
       </section>
 
       <section className="section" aria-labelledby="scope-h">

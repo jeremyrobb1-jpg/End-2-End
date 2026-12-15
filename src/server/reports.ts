@@ -20,7 +20,7 @@ export interface ActivityFilter {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const SOURCES = ['web', 'mcp', 'api', 'system'];
+const SOURCES = ['web', 'mcp', 'api', 'system', 'runner'];
 
 export function readFilter(q: Record<string, string | undefined>): ActivityFilter {
   return {

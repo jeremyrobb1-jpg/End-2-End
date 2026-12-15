@@ -29,7 +29,9 @@ Status: all five build steps are in place. Before go-live: Microsoft sign-in, a 
 - Drift: every six hours, and on "Check now", each deployment is compared with what the vendor holds. A skill changed or deleted at the vendor is flagged in Reviews and can be restored from the skill page. A vendor outage is not treated as drift.
 - Tests: a saved request per skill with phrases the answer must and must not contain and a golden answer. A run gives the model the skill's text files as instructions (scripts are read, not executed), applies the phrase rules, then has a judge model compare the answer with the golden one. Results are pass, changed, failed, no golden answer yet, or could not run; an unclear judge verdict is never a pass.
 - New models: when a vendor lists a model in a family the organization already tests against, every saved test runs on it and anything that changed lands in Reviews.
-- Screens: Library, Skill, Reviews, Assistants, Vendors, People, Activity, Account, Status.
+- Local runner: a Claude Desktop extension (`runner/`, built to `dist/web/downloads/end2end-runner.mcpb` and offered on the Assistants page). It signs in as a person through the same OAuth flow, syncs the published skills to their computer, pulls data from SQL Server (Windows sign-in), PostgreSQL or local files into a run folder, runs the skill's own scripts there, and saves the outputs to a folder the person chose. Jobs (skill + sources + output folder) are saved on the computer and rerun each period.
+- Runs: the runner reports each run to `/runner/runs`. A report is names, row counts, file names and times; the server has no field that could hold data and drops anything else. The Runs screen shows who ran what, on which computer, and whether the files that ran matched the approved version.
+- Screens: Library, Skill, Reviews, Assistants, Runs, Vendors, People, Activity, Account, Status.
 
 The vendor calls in `src/server/vendors.ts` follow the vendors' API references and are covered by tests against a stand-in (`tests/fake-vendors.ts`). They have not yet been run against the live vendor APIs.
 
@@ -48,6 +50,18 @@ Known limit, to fix before go-live: the app connects as the role that owns the t
 ### Adding a table
 
 Every org-owned table must have an `org_id` column, `enable` and `force` row level security, and the same policy as `teams`. `tests/isolation.test.ts` fails if any table is left unprotected.
+
+## The local runner
+
+Rules the runner holds itself to, each covered in `tests/runner.test.ts`:
+
+- It executes only Python scripts that belong to a synced, published skill, and checks every file of that skill against the approved hashes immediately before each script runs. A file edited on disk stops the run until a sync restores it.
+- A source query must be one `SELECT` (or `WITH ... SELECT`). PostgreSQL sources run inside a read-only transaction; SQL Server sources run inside a transaction that is always rolled back. The right protection is still a database login that can only read.
+- No password is stored or accepted in a job. SQL Server uses the signed-in Windows account; PostgreSQL reads its password from an environment variable the job names.
+- Source data files cannot be read through the runner's tools. The assistant sees column names, row counts and whatever the skill's scripts print. That output does go to the AI vendor the person is chatting with; nothing from it goes to end2end.
+- Script arguments and file paths must stay inside the run folder.
+
+Not yet verified: the extension has been driven end to end by a stand-in MCP client on Linux, not installed in Claude Desktop on Windows, and the SQL Server path (`runner/src/sources.ts`, Windows PowerShell with `System.Data.SqlClient`) has never run against a real server. Power BI semantic models are refused with a message; they are not built.
 
 ## Run locally
 

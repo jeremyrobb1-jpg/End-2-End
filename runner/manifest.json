@@ -1,0 +1,49 @@
+{
+  "manifest_version": "0.3",
+  "name": "end2end-runner",
+  "display_name": "end2end local runner",
+  "version": "0.1.0",
+  "description": "Run your organization's approved end2end skills on this computer, against data that stays on this computer.",
+  "long_description": "Syncs the skills your organization has approved in end2end and runs them here: it pulls data from SQL Server, PostgreSQL or files on this computer, runs the skill's own scripts locally, and saves the result to a folder you choose. Source data is never sent to end2end. end2end receives only a record that a run happened: the job, the skill version, row counts, output file names and timing.",
+  "author": { "name": "end2end" },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": {
+        "END2END_URL": "${user_config.end2end_url}",
+        "END2END_HOME": "${user_config.home_folder}"
+      }
+    }
+  },
+  "user_config": {
+    "end2end_url": {
+      "type": "string",
+      "title": "end2end address",
+      "description": "The address of your organization's end2end site.",
+      "default": "https://end2end-pf6v.onrender.com",
+      "required": true
+    },
+    "home_folder": {
+      "type": "directory",
+      "title": "Working folder",
+      "description": "Where skills, jobs and run files are kept on this computer.",
+      "default": "${HOME}/end2end",
+      "required": true
+    }
+  },
+  "tools": [
+    { "name": "status", "description": "Whether this computer is signed in and what is set up" },
+    { "name": "sign_in", "description": "Connect this computer to your end2end account" },
+    { "name": "sync_skills", "description": "Download your organization's published skills" },
+    { "name": "save_job", "description": "Set up a job: a skill, its data sources and an output folder" },
+    { "name": "start_run", "description": "Pull a job's data into a new run folder on this computer" },
+    { "name": "run_script", "description": "Run one of the skill's approved scripts locally" },
+    { "name": "finish_run", "description": "Save the outputs and record that the run happened" }
+  ],
+  "compatibility": { "platforms": ["win32", "darwin", "linux"], "runtimes": { "node": ">=18.0.0" } },
+  "keywords": ["skills", "finance", "sql server", "local"],
+  "license": "UNLICENSED"
+}
