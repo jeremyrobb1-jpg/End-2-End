@@ -88,6 +88,18 @@ export interface SkillMeta {
   description: string;
 }
 
+/** Top-level "key: value" lines only, each value taken whole. Anything nested or continued means it is not simple enough to guess at. */
+function lenientFrontMatter(block: string): Record<string, string> | null {
+  const out: Record<string, string> = {};
+  for (const line of block.split(/\r?\n/)) {
+    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    const m = /^([A-Za-z][\w-]*):[ \t]*(.*)$/.exec(line);
+    if (!m) return null;
+    out[m[1]!] = m[2]!.trim().replace(/^(["'])(.*)\1$/, '$2');
+  }
+  return out;
+}
+
 export function readSkillMeta(files: SkillFile[]): SkillMeta {
   const skillMd = files.find((f) => f.path === 'SKILL.md');
   if (!skillMd) {
@@ -102,7 +114,10 @@ export function readSkillMeta(files: SkillFile[]): SkillMeta {
   try {
     front = parseYaml(match[1]!);
   } catch {
-    throw new ImportError('The front matter at the top of SKILL.md is not valid YAML.');
+    // Skills in the wild often carry a description with ": " in it and no quotes, which strict YAML
+    // rejects and the chat apps accept. Read such front matter the way they do: one "key: rest of line" each.
+    front = lenientFrontMatter(match[1]!);
+    if (!front) throw new ImportError('The front matter at the top of SKILL.md is not valid YAML.');
   }
   const fm = (front ?? {}) as Record<string, unknown>;
   const name = typeof fm.name === 'string' ? fm.name.trim() : '';

@@ -7,7 +7,8 @@ import { type Package, packagesFromDrop, packagesFromPicker } from './upload';
 type Result =
   | { kind: 'done'; label: string; outcome: Extract<ImportOutcome, { kind: 'imported' }> }
   | { kind: 'error'; label: string; message: string }
-  | { kind: 'secrets'; label: string; skill: string; findings: Finding[]; pkg: Package };
+  | { kind: 'secrets'; label: string; skill: string; findings: Finding[]; pkg: Package }
+  | { kind: 'note'; label: string; message: string };
 
 function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -26,6 +27,14 @@ function ResultRow({ result, onDecide }: { result: Result; onDecide: (accept: bo
             : `already matches version ${o.version}. Nothing was stored. `}
           {o.changed ? <Link to={`/skills/${o.skillId}?tab=changes`}>Review the changes</Link> : null}
         </span>
+      </li>
+    );
+  }
+  if (result.kind === 'note') {
+    return (
+      <li className="result">
+        <span className="muted">Left out</span>
+        <span>{result.message}</span>
       </li>
     );
   }
@@ -131,6 +140,12 @@ export function Library() {
       const next: Result[] = [];
       for (const pkg of packages) {
         next.push(await send(pkg, false));
+        setResults([...next]);
+      }
+      const leftOut = packages.flatMap((p) => p.leftOut ?? []);
+      if (leftOut.length > 0) {
+        const folders = [...new Set(leftOut.map((p) => (p.includes('/') ? `${p.split('/')[0]}/` : p)))];
+        next.push({ kind: 'note', label: 'Pack', message: `${plural(leftOut.length, 'file')} in ${folders.slice(0, 3).join(', ')} ${leftOut.length === 1 ? 'is' : 'are'} not part of any skill and ${leftOut.length === 1 ? 'was' : 'were'} not imported.` });
         setResults([...next]);
       }
     } catch (err) {
