@@ -1,15 +1,37 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { csrf } from 'hono/csrf';
+import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
+import { ImportError, MAX_ARCHIVE_BYTES, readArchive, readSkillMeta } from './archive.js';
+import { AuthError, SESSION_MAX_AGE_SECONDS, type Session, endSession, login, resolveSession, setup, setupNeeded } from './auth.js';
 import { isolationStatus, pool, withTenant } from './db.js';
-import type { Session } from './seed.js';
+import { scanFiles } from './scan.js';
+import { exportSkill, importSkill, listSkills } from './skills.js';
 
 type Env = { Variables: { session: Session } };
 
-/**
- * `getSession` is the one seam authentication plugs into. Today it returns
- * the seeded test admin; at go-live it reads the signed-in Microsoft user.
- */
-export function createApp(getSession: () => Promise<Session>, authMode: string) {
+const COOKIE = 'e2e_session';
+const secureCookies = process.env.NODE_ENV === 'production';
+
+function startSession(c: Context, token: string) {
+  setCookie(c, COOKIE, token, {
+    httpOnly: true,
+    secure: secureCookies,
+    sameSite: 'Lax',
+    path: '/',
+    maxAge: SESSION_MAX_AGE_SECONDS,
+  });
+}
+
+function clientIp(c: Context): string {
+  return c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+}
+
+const AUTH_STATUS = { setup_closed: 409, invalid_input: 400, bad_credentials: 401, rate_limited: 429 } as const;
+
+export function createApp() {
   const app = new Hono<Env>();
 
   app.use('*', secureHeaders());
@@ -25,9 +47,55 @@ export function createApp(getSession: () => Promise<Session>, authMode: string) 
     }
   });
 
+  // Reject state-changing requests that do not come from this site's own pages.
+  // The service sits behind a TLS-terminating proxy, so compare hosts rather than full origins.
+  app.use(
+    '/api/*',
+    csrf({
+      origin: (origin, c) => {
+        try {
+          return new URL(origin).host === c.req.header('host');
+        } catch {
+          return false;
+        }
+      },
+    }),
+  );
   app.use('/api/*', async (c, next) => {
-    c.set('session', await getSession());
     c.header('Cache-Control', 'no-store');
+    await next();
+  });
+
+  // ------------------------------------------------------------- sign-in
+
+  app.get('/api/auth/state', async (c) => {
+    const session = await resolveSession(getCookie(c, COOKIE));
+    return c.json({ signedIn: session !== null, setupNeeded: session ? false : await setupNeeded() });
+  });
+
+  app.post('/api/auth/setup', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    startSession(c, await setup({ orgName: body.orgName, name: body.name, email: body.email, password: body.password }));
+    return c.json({ ok: true }, 201);
+  });
+
+  app.post('/api/auth/login', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    startSession(c, await login(body.email, body.password, clientIp(c)));
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/auth/logout', async (c) => {
+    await endSession(getCookie(c, COOKIE));
+    deleteCookie(c, COOKIE, { path: '/' });
+    return c.json({ ok: true });
+  });
+
+  // Everything below needs a signed-in user.
+  app.use('/api/*', async (c, next) => {
+    const session = await resolveSession(getCookie(c, COOKIE));
+    if (!session) return c.json({ error: 'Sign in to continue.' }, 401);
+    c.set('session', session);
     await next();
   });
 
@@ -38,7 +106,7 @@ export function createApp(getSession: () => Promise<Session>, authMode: string) 
       const org = await db.query('select id, name, slug from orgs where id = $1', [orgId]);
       return { user: user.rows[0], org: org.rows[0], role };
     });
-    return c.json({ ...data, authMode });
+    return c.json(data);
   });
 
   app.get('/api/members', async (c) => {
@@ -80,11 +148,66 @@ export function createApp(getSession: () => Promise<Session>, authMode: string) 
     return c.json({ events: rows });
   });
 
+  // -------------------------------------------------------------- skills
+
+  app.get('/api/skills', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const skills = await withTenant(userId, orgId, (db) => listSkills(db));
+    return c.json({ skills });
+  });
+
+  app.post(
+    '/api/skills/import',
+    bodyLimit({
+      maxSize: MAX_ARCHIVE_BYTES + 1024 * 1024,
+      onError: (c) => c.json({ error: 'The upload is larger than 30 MB.' }, 413),
+    }),
+    async (c) => {
+      const { userId, orgId } = c.get('session');
+      const acknowledged = c.req.query('acknowledge') === '1';
+      const bytes = new Uint8Array(await c.req.arrayBuffer());
+
+      const files = readArchive(bytes);
+      const meta = readSkillMeta(files);
+      const findings = await scanFiles(files);
+      if (findings.length > 0 && !acknowledged) {
+        return c.json({ error: 'secrets_found', skill: meta.name, findings }, 422);
+      }
+
+      const result = await withTenant(userId, orgId, async (db, role) => {
+        if (role === 'viewer') return null;
+        return importSkill(db, { orgId, userId, source: 'web' }, meta, files, findings);
+      });
+      if (!result) return c.json({ error: 'Your role cannot import skills.' }, 403);
+      return c.json(result, result.changed ? 201 : 200);
+    },
+  );
+
+  app.get('/api/skills/:id/export', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    if (!/^[0-9a-f-]{36}$/.test(id)) return c.json({ error: 'not found' }, 404);
+    const versionParam = c.req.query('version');
+    const version = versionParam ? Number(versionParam) : undefined;
+    if (version !== undefined && (!Number.isInteger(version) || version < 1)) return c.json({ error: 'not found' }, 404);
+    const ext = c.req.query('format') === 'skill' ? 'skill' : 'zip';
+
+    const out = await withTenant(userId, orgId, (db) => exportSkill(db, { orgId, userId, source: 'web' }, id, version));
+    if (!out) return c.json({ error: 'not found' }, 404);
+    return c.body(out.archive as Uint8Array<ArrayBuffer>, 200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${out.name}-v${out.version}.${ext}"`,
+    });
+  });
+
   app.all('/api/*', (c) => c.json({ error: 'not found' }, 404));
 
   app.onError((err, c) => {
+    if (err instanceof AuthError) return c.json({ error: err.message, code: err.code }, AUTH_STATUS[err.code]);
+    if (err instanceof ImportError) return c.json({ error: err.message }, 400);
+    if (err instanceof HTTPException) return c.json({ error: 'Request refused.' }, err.status);
     console.error(err);
-    return c.json({ error: 'internal error' }, 500);
+    return c.json({ error: 'Something went wrong on the server.' }, 500);
   });
 
   return app;

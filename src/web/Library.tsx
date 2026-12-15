@@ -1,0 +1,265 @@
+import { type DragEvent, useRef, useState } from 'react';
+import { type Finding, type ImportOutcome, type Skill, formatBytes, formatWhen, importArchive, useJson } from './api';
+import { type Package, packagesFromDrop, packagesFromPicker } from './upload';
+
+type Result =
+  | { kind: 'done'; label: string; outcome: Extract<ImportOutcome, { kind: 'imported' }> }
+  | { kind: 'error'; label: string; message: string }
+  | { kind: 'secrets'; label: string; skill: string; findings: Finding[]; pkg: Package };
+
+function plural(n: number, word: string) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+function ResultRow({ result, onDecide }: { result: Result; onDecide: (accept: boolean) => void }) {
+  if (result.kind === 'done') {
+    const o = result.outcome;
+    return (
+      <li className="result">
+        <span className="pass">{o.changed ? 'Imported' : 'No change'}</span>
+        <span>
+          <span className="mono">{o.name}</span>{' '}
+          {o.changed
+            ? `is now at version ${o.version}, ${plural(o.fileCount, 'file')}, ${formatBytes(o.totalBytes)}.`
+            : `already matches version ${o.version}. Nothing was stored.`}
+        </span>
+      </li>
+    );
+  }
+  if (result.kind === 'error') {
+    return (
+      <li className="result" role="alert">
+        <span className="fail">Not imported</span>
+        <span>
+          {result.label}: {result.message}
+        </span>
+      </li>
+    );
+  }
+  return (
+    <li className="result result-block" role="alert">
+      <p className="result-lead">
+        <span className="fail">Held back</span>
+        <span>
+          <span className="mono">{result.skill}</span>{' '}
+          {result.findings.length === 1
+            ? 'has 1 line that looks like a secret. Remove it and import again, or continue if it is not a real secret.'
+            : `has ${result.findings.length} lines that look like secrets. Remove them and import again, or continue if they are not real secrets.`}
+        </span>
+      </p>
+      <table className="table">
+        <thead>
+          <tr>
+            <th scope="col">File</th>
+            <th scope="col">Line</th>
+            <th scope="col">Looks like</th>
+          </tr>
+        </thead>
+        <tbody>
+          {result.findings.map((f, i) => (
+            <tr key={i}>
+              <td className="mono">{f.path}</td>
+              <td>{f.line ?? ''}</td>
+              <td>{f.message}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="actions">
+        <button type="button" className="button secondary" onClick={() => onDecide(false)}>
+          Do not import
+        </button>
+        <button type="button" className="button" onClick={() => onDecide(true)}>
+          Import anyway
+        </button>
+      </p>
+    </li>
+  );
+}
+
+export function Library() {
+  const [refresh, setRefresh] = useState(0);
+  const skills = useJson<{ skills: Skill[] }>(`/api/skills?r=${refresh}`);
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState<Result[]>([]);
+  const archiveInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+
+  async function send(pkg: Package, acknowledge: boolean): Promise<Result> {
+    try {
+      const outcome = await importArchive(pkg.archive, acknowledge);
+      if (outcome.kind === 'secrets') return { kind: 'secrets', label: pkg.label, skill: outcome.skill, findings: outcome.findings, pkg };
+      return { kind: 'done', label: pkg.label, outcome };
+    } catch (err) {
+      return { kind: 'error', label: pkg.label, message: (err as Error).message };
+    }
+  }
+
+  async function run(load: () => Promise<Package[]>) {
+    setBusy(true);
+    setResults([]);
+    try {
+      const packages = await load();
+      if (packages.length === 0) {
+        setResults([{ kind: 'error', label: 'Nothing to import', message: 'Drop a skill folder, a .zip, or a .skill file.' }]);
+        return;
+      }
+      const next: Result[] = [];
+      for (const pkg of packages) {
+        next.push(await send(pkg, false));
+        setResults([...next]);
+      }
+    } catch (err) {
+      setResults([{ kind: 'error', label: 'Import', message: (err as Error).message }]);
+    } finally {
+      setBusy(false);
+      setRefresh((n) => n + 1);
+    }
+  }
+
+  async function decide(index: number, accept: boolean) {
+    const target = results[index];
+    if (!target || target.kind !== 'secrets') return;
+    if (!accept) {
+      setResults(results.filter((_, i) => i !== index));
+      return;
+    }
+    setBusy(true);
+    const outcome = await send(target.pkg, true);
+    setResults((rs) => rs.map((r, i) => (i === index ? outcome : r)));
+    setBusy(false);
+    setRefresh((n) => n + 1);
+  }
+
+  function onDrop(e: DragEvent) {
+    e.preventDefault();
+    setOver(false);
+    if (busy) return;
+    const items = e.dataTransfer.items;
+    void run(() => packagesFromDrop(items));
+  }
+
+  return (
+    <>
+      <header className="page-head">
+        <h1>Skill library</h1>
+        <p>Every skill your organization keeps, stored as real files with full history.</p>
+      </header>
+
+      <section
+        className={`dropzone${over ? ' over' : ''}`}
+        aria-label="Import skills"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={onDrop}
+      >
+        <h2>{busy ? 'Importing…' : 'Drop skill folders here'}</h2>
+        <p>
+          A folder with a SKILL.md at its top, or a .zip or .skill file. Dropping a skill that already exists adds a new version.
+        </p>
+        <p className="actions">
+          <button type="button" className="button" disabled={busy} onClick={() => folderInput.current?.click()}>
+            Choose a folder
+          </button>
+          <button type="button" className="button secondary" disabled={busy} onClick={() => archiveInput.current?.click()}>
+            Choose a .zip or .skill
+          </button>
+        </p>
+        <input
+          ref={folderInput}
+          type="file"
+          hidden
+          webkitdirectory=""
+          onChange={(e) => {
+            const list = e.currentTarget.files;
+            if (list) void run(() => packagesFromPicker(list));
+            e.currentTarget.value = '';
+          }}
+        />
+        <input
+          ref={archiveInput}
+          type="file"
+          hidden
+          multiple
+          accept=".zip,.skill"
+          onChange={(e) => {
+            const list = e.currentTarget.files;
+            if (list) void run(() => packagesFromPicker(list));
+            e.currentTarget.value = '';
+          }}
+        />
+      </section>
+
+      {results.length > 0 ? (
+        <ul className="results" aria-live="polite">
+          {results.map((r, i) => (
+            <ResultRow key={i} result={r} onDecide={(accept) => void decide(i, accept)} />
+          ))}
+        </ul>
+      ) : null}
+
+      <section className="section" aria-labelledby="skills-h">
+        <h2 id="skills-h">Skills</h2>
+        {skills.state === 'error' ? (
+          <p className="state error" role="alert">
+            Could not load skills. {skills.message}
+          </p>
+        ) : skills.state === 'loading' ? (
+          <p className="state">Loading…</p>
+        ) : skills.data.skills.length === 0 ? (
+          <div className="empty">
+            <h2>No skills yet</h2>
+            <p>Import your first skill above and it will be listed here with its version and files.</p>
+          </div>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Skill</th>
+                <th scope="col">What it does</th>
+                <th scope="col">Version</th>
+                <th scope="col">Files</th>
+                <th scope="col">Updated</th>
+                <th scope="col">Export</th>
+              </tr>
+            </thead>
+            <tbody>
+              {skills.data.skills.map((s) => (
+                <tr key={s.id}>
+                  <td className="mono nowrap">{s.name}</td>
+                  <td>
+                    {s.description}
+                    {s.warnings > 0 ? (
+                      <span className="warn-line">
+                        {plural(s.warnings, 'possible secret')} accepted at import.
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="nowrap">{s.version ?? ''}</td>
+                  <td className="nowrap">
+                    {s.file_count ?? 0}, {formatBytes(Number(s.total_bytes ?? 0))}
+                  </td>
+                  <td className="muted nowrap">{formatWhen(s.updated_at)}</td>
+                  <td>
+                    <span className="export-links">
+                      <a href={`/api/skills/${s.id}/export`} download aria-label={`Export ${s.name} as .zip`}>
+                        .zip
+                      </a>
+                      <a href={`/api/skills/${s.id}/export?format=skill`} download aria-label={`Export ${s.name} as .skill`}>
+                        .skill
+                      </a>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </>
+  );
+}

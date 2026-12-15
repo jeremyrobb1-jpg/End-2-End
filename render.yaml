@@ -20,5 +20,3 @@ services:
         fromDatabase:
           name: end2end-db
           property: connectionString
-      - key: AUTH_MODE
-        value: dev

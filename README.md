@@ -2,14 +2,22 @@
 
 One library for a company's AI skills across Claude and ChatGPT: real skill folders, versioned, reviewed, and audited.
 
-Status: build step 1 of 5 (foundation). There is no sign-in yet; the app runs as one seeded test admin. Use test data only.
+Status: build step 2 of 5 (import and export). Sign-in is a single master admin with a password; Microsoft SSO replaces it before go-live.
 
 ## What exists
 
 - Web service (Hono + React) and Postgres, deployed from `render.yaml`.
 - Orgs, users, memberships, teams, and an append-only audit log.
 - Tenant isolation by Postgres row-level security, enabled and forced on every table. The server refuses to start if the database role can bypass RLS or any table is unprotected.
-- Screens: Library (empty until import ships), People, Activity, Status.
+- Sign-in: the first visitor creates the master admin account; after that, setup is closed. Passwords are stored as salted scrypt hashes in a table other org members cannot read. Sessions are random tokens in an HttpOnly cookie, stored hashed.
+- Import: drop a skill folder, `.zip`, or `.skill`. The archive is checked for size (30 MB), file count, and unsafe paths; `SKILL.md` front matter supplies the name and description. Importing a skill that already exists adds a version; identical files add nothing.
+- Secret scan on import (secretlint's recommended rules plus PEM private keys). A hit holds the import until the person removes the secret or explicitly continues. The secret itself is never stored in findings or echoed back.
+- Export: any version, as `.zip` or `.skill`, byte for byte what was imported.
+- Screens: Library, People, Activity, Status.
+
+### Lost admin password
+
+There is no email reset yet. Ship a one-off migration that runs `delete from sessions; delete from user_credentials;` and the next visitor gets the setup screen again. Do this only when you are ready to complete setup immediately.
 
 ## How isolation works
 

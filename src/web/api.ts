@@ -4,8 +4,36 @@ export interface Me {
   user: { id: string; email: string; display_name: string };
   org: { id: string; name: string; slug: string };
   role: string;
-  authMode: string;
 }
+
+export interface AuthState {
+  signedIn: boolean;
+  setupNeeded: boolean;
+}
+
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  updated_at: string;
+  owner: string | null;
+  version: number | null;
+  file_count: number | null;
+  total_bytes: string | null;
+  warnings: number;
+}
+
+export interface Finding {
+  path: string;
+  line: number | null;
+  rule: string;
+  message: string;
+}
+
+export type ImportOutcome =
+  | { kind: 'imported'; skillId: string; name: string; version: number; changed: boolean; fileCount: number; totalBytes: number }
+  | { kind: 'secrets'; skill: string; findings: Finding[] };
 
 export interface Member {
   id: string;
@@ -62,3 +90,33 @@ export function useJson<T>(url: string, acceptStatus: number[] = []): Loaded<T> 
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 export const formatWhen = (iso: string) => dateTime.format(new Date(iso));
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function errorFrom(res: Response): Promise<Error> {
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  return new Error(body?.error ?? `The server answered ${res.status}.`);
+}
+
+export async function postJson(url: string, body: unknown): Promise<void> {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw await errorFrom(res);
+}
+
+export async function importArchive(archive: Uint8Array, acknowledge: boolean): Promise<ImportOutcome> {
+  const res = await fetch(`/api/skills/import${acknowledge ? '?acknowledge=1' : ''}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip' },
+    body: archive as Uint8Array<ArrayBuffer>,
+  });
+  if (res.status === 422) {
+    const body = (await res.json()) as { skill: string; findings: Finding[] };
+    return { kind: 'secrets', skill: body.skill, findings: body.findings };
+  }
+  if (!res.ok) throw await errorFrom(res);
+  return { kind: 'imported', ...((await res.json()) as Omit<Extract<ImportOutcome, { kind: 'imported' }>, 'kind'>) };
+}

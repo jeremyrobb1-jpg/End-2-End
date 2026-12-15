@@ -1,6 +1,8 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { BrowserRouter, Link, NavLink, Route, Routes } from 'react-router-dom';
-import { type AuditEvent, type Health, type Loaded, type Me, type Member, type Team, formatWhen, useJson } from './api';
+import { Setup, SignIn } from './Auth';
+import { Library } from './Library';
+import { type AuditEvent, type AuthState, type Health, type Loaded, type Me, type Member, type Team, formatWhen, postJson, useJson } from './api';
 
 const ROLE_LABEL: Record<string, string> = {
   admin: 'Admin',
@@ -13,6 +15,11 @@ const ACTION_LABEL: Record<string, string> = {
   'org.created': 'Organization created',
   'member.added': 'Member added',
   'team.created': 'Team created',
+  'auth.setup_completed': 'Admin account created',
+  'auth.signed_in': 'Signed in',
+  'skill.imported': 'Skill imported',
+  'skill.version_created': 'New version imported',
+  'skill.exported': 'Skill exported',
 };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -40,18 +47,6 @@ function PageHead({ title, children }: { title: string; children?: ReactNode }) 
       <h1>{title}</h1>
       {children ? <p>{children}</p> : null}
     </header>
-  );
-}
-
-function Library() {
-  return (
-    <>
-      <PageHead title="Skill library">Every skill your organization keeps, stored as real files with full history.</PageHead>
-      <div className="empty">
-        <h2>No skills yet</h2>
-        <p>Importing a skill folder by drag and drop is the next build step. Skills will be listed here once it ships.</p>
-      </div>
-    </>
   );
 }
 
@@ -158,7 +153,7 @@ function Activity() {
 }
 
 function describeDetail(e: AuditEvent): string {
-  const parts = Object.entries(e.detail).map(([k, v]) => `${k}: ${String(v)}`);
+  const parts = Object.entries(e.detail).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${String(v)}`);
   return parts.length ? parts.join(', ') : '';
 }
 
@@ -230,14 +225,13 @@ function NotFound() {
   );
 }
 
-function Frame({ me }: { me: Me }) {
+function Frame({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
+  async function signOut() {
+    await postJson('/api/auth/logout', {}).catch(() => {});
+    onSignedOut();
+  }
   return (
     <>
-      {me.authMode === 'dev' ? (
-        <p className="notice" role="note">
-          Test mode: there is no sign-in yet and this address is public. Use test data only.
-        </p>
-      ) : null}
       <header className="topbar">
         <div className="topbar-inner">
           <Link to="/" className="wordmark">
@@ -252,8 +246,13 @@ function Frame({ me }: { me: Me }) {
             <NavLink to="/status">Status</NavLink>
           </nav>
           <div className="whoami">
-            <strong>{me.org.name}</strong>
-            {me.user.display_name}, {ROLE_LABEL[me.role] ?? me.role}
+            <div>
+              <strong>{me.org.name}</strong>
+              {me.user.display_name}, {ROLE_LABEL[me.role] ?? me.role}
+            </div>
+            <button type="button" className="button secondary small" onClick={() => void signOut()}>
+              Sign out
+            </button>
           </div>
         </div>
       </header>
@@ -270,11 +269,28 @@ function Frame({ me }: { me: Me }) {
   );
 }
 
-export function App() {
+function SignedIn({ onSignedOut }: { onSignedOut: () => void }) {
   const me = useJson<Me>('/api/me');
+  return <Gate result={me}>{(data) => <Frame me={data} onSignedOut={onSignedOut} />}</Gate>;
+}
+
+export function App() {
+  const [attempt, setAttempt] = useState(0);
+  const auth = useJson<AuthState>(`/api/auth/state?r=${attempt}`);
+  const recheck = () => setAttempt((n) => n + 1);
   return (
     <BrowserRouter>
-      <Gate result={me}>{(data) => <Frame me={data} />}</Gate>
+      <Gate result={auth}>
+        {(state) =>
+          state.signedIn ? (
+            <SignedIn onSignedOut={recheck} />
+          ) : state.setupNeeded ? (
+            <Setup onDone={recheck} />
+          ) : (
+            <SignIn onDone={recheck} />
+          )
+        }
+      </Gate>
     </BrowserRouter>
   );
 }

@@ -3,11 +3,10 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
-process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
-if (!process.env.DATABASE_URL) throw new Error('set TEST_DATABASE_URL to run tests');
+import { freshDatabase } from './helpers.js';
 
-const { pool, withTenant, withUser, withSystem, audit, isolationStatus } = await import('../src/server/db.js');
-const { migrate } = await import('../src/server/migrate.js');
+const pool = await freshDatabase();
+const { withTenant, withUser, withSystem, audit, isolationStatus } = await import('../src/server/db.js');
 
 interface Fixture {
   orgA: string;
@@ -19,8 +18,6 @@ interface Fixture {
 let f: Fixture;
 
 before(async () => {
-  await pool.query('drop schema public cascade; create schema public; drop schema if exists app cascade;');
-  await migrate();
   f = await withSystem(async (db) => {
     const org = async (name: string, slug: string) =>
       (await db.query<{ id: string }>('insert into orgs (name, slug) values ($1, $2) returning id', [name, slug])).rows[0]!.id;
@@ -107,7 +104,7 @@ test('a user in org A cannot change or delete org B rows', async () => {
 });
 
 test('with no context at all, every table reads as empty', async () => {
-  for (const table of ['orgs', 'users', 'memberships', 'teams', 'audit_events']) {
+  for (const table of ['orgs', 'users', 'memberships', 'teams', 'audit_events', 'user_credentials', 'sessions', 'skills', 'blobs', 'versions', 'version_files', 'version_findings']) {
     const r = await pool.query(`select count(*)::int as n from ${table}`);
     assert.equal(r.rows[0].n, 0, table);
   }
