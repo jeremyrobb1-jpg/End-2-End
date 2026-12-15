@@ -3305,36 +3305,6 @@ fieldset.field .check {
   text-decoration: none;
 }
 
-.home-grid {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-}
-
-.home-grid li {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 20px 24px;
-  text-align: center;
-}
-
-.home-grid h3 {
-  font-size: 15px;
-  font-weight: 600;
-  margin: 0 0 6px;
-}
-
-.home-grid p {
-  margin: 0;
-  font-size: 14px;
-  color: var(--ink-muted);
-  text-wrap: balance;
-}
-
 .home-where th,
 .home-where td {
   width: 33.33%;
@@ -3382,160 +3352,454 @@ fieldset.field .check {
   margin-top: 0;
 }
 
-/* ------------------------------------------------------------- hero drawings */
+/* ------------------------------------------------------------------ the story */
 
-.hv {
-  max-width: 760px;
-  margin: 0 auto;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+/* The story is pinned while the page scrolls past it. Its length follows the height of the
+   window, so the same amount of scrolling tells it on a short screen and on a tall one. */
+.story {
+  position: relative;
+  height: calc(736px + 230vh);
+  margin-top: 24px;
 }
 
-.hv svg {
-  display: block;
-  width: 100%;
+.story-pin {
+  position: sticky;
+  top: max(8px, calc(50vh - 368px));
+  height: 736px;
+}
+
+.story.still,
+.story.stacked {
   height: auto;
 }
 
-.hv text {
-  font-family: var(--sans);
+.story.still .story-pin,
+.story.stacked .story-pin {
+  position: static;
+  margin-bottom: 72px;
 }
 
-.hv-box {
-  fill: var(--surface);
-  stroke: var(--border);
-  stroke-width: 1;
-  transition: stroke 0.4s ease, fill 0.4s ease;
+.story-caption {
+  text-align: center;
+  height: 152px;
 }
 
-.hv-box.accent {
-  fill: #eaeffd;
-  stroke: var(--accent);
+.story-rail {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  max-width: 480px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink-muted);
 }
 
-.hv-box.ok {
-  stroke: var(--added);
-}
-
-.hv-title {
-  font-size: 15px;
+.story-rail li.now {
+  color: var(--accent);
   font-weight: 600;
-  fill: var(--ink);
 }
 
-.hv-sub {
-  font-size: 13px;
-  fill: var(--ink-muted);
+.story-rail li.past {
+  color: var(--ink);
 }
 
-.hv-sub.hv-ink {
-  fill: var(--ink);
+.story-progress {
+  max-width: 320px;
+  height: 3px;
+  margin: 8px auto 0;
+  background: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
 }
 
-.hv-big {
-  font-size: 20px;
-  font-weight: 600;
-  fill: var(--ink);
+.story-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
 }
 
-.hv-number {
-  font-size: 28px;
-  font-weight: 600;
-  fill: var(--ink);
+.story-words {
+  position: relative;
+  margin-top: 20px;
 }
 
-.hv-statement {
-  font-size: 34px;
-  font-weight: 600;
-  fill: var(--ink);
-  letter-spacing: -0.01em;
-}
-
-.hv-huge {
-  font-size: 72px;
-  font-weight: 600;
-  fill: var(--ink);
-  letter-spacing: -0.02em;
-}
-
-.hv .hv-accent {
-  fill: var(--accent);
-}
-
-.hv-line {
-  stroke: var(--border);
-  stroke-width: 1.5;
-  fill: none;
-  transition: stroke 0.5s ease;
-}
-
-.hv-line.live {
-  stroke: var(--accent);
-}
-
-.hv-line.dashed {
-  stroke: var(--ink-muted);
-  stroke-dasharray: 5 5;
-}
-
-.hv-bar {
-  stroke: var(--ink);
-  stroke-width: 4;
-  stroke-linecap: round;
-}
-
-.hv-dot {
-  fill: var(--accent);
-}
-
-.hv-tick {
-  fill: none;
-  stroke: var(--added);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.hv-fade {
+.story-words > div {
+  position: absolute;
+  inset: 0 0 auto;
   opacity: 0;
-  transition: opacity 0.5s ease;
+  transition: opacity 0.3s ease;
 }
 
-.hv-fade.on {
+.story-words > div.now {
   opacity: 1;
 }
 
-.hv-move {
-  transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.4s ease;
-}
-
-.hv-move.slow {
-  transition: transform 1.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.6s ease 0.5s;
-}
-
-.hero-option {
-  margin-top: 56px;
-  text-align: center;
-}
-
-.hero-option h2 {
-  font-size: 20px;
+.story-words h2 {
+  margin: 0 0 6px;
+  font-size: 28px;
+  line-height: 1.25;
   font-weight: 600;
-  margin: 0 0 4px;
 }
 
-.hero-option .section-lead {
-  margin-bottom: 16px;
+.story-words p {
+  margin: 0 auto;
+  max-width: 76ch;
+  color: var(--ink-muted);
+  text-wrap: balance;
 }
 
-.hero-option .hero-use {
-  margin: 12px 0 0;
+.story-stage {
+  position: relative;
+  width: 1072px;
+  height: 568px;
+  margin: 16px auto 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  text-align: left;
+}
+
+.story-lib {
+  position: absolute;
+  left: 86px;
+  top: 122px;
+  width: 900px;
+  height: 324px;
+  transform-origin: 0 0;
+}
+
+.story-frame {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.story-th,
+.story-td {
+  position: absolute;
+  padding: 0 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.story-th {
+  top: 0;
+  height: 44px;
+  line-height: 44px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.story-tr {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 56px;
+  border-top: 1px solid var(--border);
+}
+
+.story-td {
+  top: 0;
+  height: 56px;
+  line-height: 56px;
   font-size: 14px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hv * {
-    transition: none !important;
-  }
+.story-td.waiting {
+  color: var(--notice-ink);
+}
+
+/* A skill: first a loose file with a careless name, then a row in the library. */
+.story-file {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 236px;
+  height: 50px;
+  transform-origin: 30% 50%;
+}
+
+.story-file-bg {
+  position: absolute;
+  inset: 0;
+  background: var(--surface);
+  border: 1px solid var(--ink-muted);
+  border-radius: var(--radius);
+}
+
+.story-file-messy,
+.story-file-clean {
+  position: absolute;
+  inset: 0;
+  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.story-file-name,
+.story-file-clean {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.story-file-where {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.story-file-clean {
+  color: var(--accent);
+}
+
+/* The questions people ask about a loose skill. Each one travels to the column that answers it. */
+.story-q {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  font-size: 14px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.story-q.chat {
+  padding: 8px 14px;
+  background: #eaeffd;
+  border-radius: 14px 14px 14px 2px;
+}
+
+.story-q-who {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.story-q.note {
+  padding: 14px 16px 18px;
+  background: var(--notice-bg);
+  color: var(--notice-ink);
+  font-weight: 500;
+}
+
+.story-missing {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--removed);
+  border: 1px solid var(--removed);
+  border-radius: 3px;
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+.story-mature {
+  position: absolute;
+  inset: 0;
+}
+
+.story-side-label {
+  position: absolute;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.story-side-label strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.story-side-label span,
+.story-sources span,
+.story-clock span,
+.story-result span {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.story-gate {
+  position: absolute;
+  left: 522px;
+  top: 40px;
+  bottom: 72px;
+  border-left: 2px solid var(--ink);
+}
+
+.story-gate span {
+  position: absolute;
+  top: -2px;
+  left: -1px;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.story-machine {
+  position: absolute;
+  left: 580px;
+  top: 84px;
+  width: 472px;
+  height: 396px;
+  border: 1px dashed var(--ink-muted);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.story-machine .story-side-label {
+  left: 20px;
+  top: 14px;
+}
+
+.story-sources {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 76px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.story-sources div,
+.story-result {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 14px;
+}
+
+.story-clock {
+  position: absolute;
+  left: 20px;
+  top: 150px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.story-clock strong {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.story-result {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 300px;
+  border-color: var(--added);
+}
+
+.story-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 7px 14px;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.story-pill.ok {
+  border: 1px solid var(--added);
+  color: var(--added);
+}
+
+.story-pill.stopped {
+  border: 1px solid var(--removed);
+  color: var(--removed);
+}
+
+.story-stopped {
+  position: absolute;
+  left: 254px;
+  top: 420px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--removed);
+}
+
+.story-back {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  margin: 0;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* Before and after, side by side. */
+.home-change th:first-child,
+.home-change td:first-child {
+  width: 22%;
+  color: var(--ink-muted);
+}
+
+.home-change td:nth-child(2) {
+  width: 36%;
+}
+
+.home-change td:nth-child(3) {
+  font-weight: 500;
+}
+
+.home-steps {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0;
+  max-width: 880px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px;
+  text-align: center;
+  counter-reset: step;
+}
+
+.home-steps li {
+  counter-increment: step;
+}
+
+.home-steps h3 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.home-steps h3::before {
+  content: counter(step) '. ';
+  color: var(--accent);
+}
+
+.home-steps p {
+  margin: 0;
+  color: var(--ink-muted);
+  text-wrap: balance;
 }

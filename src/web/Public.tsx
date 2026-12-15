@@ -1,8 +1,8 @@
 // The pages anyone can read without an account: the homepage, the privacy policy and the terms.
 // None of them asks the server for anything.
 import { type ReactNode, useEffect } from 'react';
-import { Link, NavLink, useSearchParams } from 'react-router-dom';
-import { DEFAULT_HERO, HEROES } from './Heroes';
+import { Link, NavLink } from 'react-router-dom';
+import { Story } from './Story';
 import { SITE } from './site';
 
 export function PublicShell({ title, children }: { title: string; children: ReactNode }) {
@@ -44,25 +44,24 @@ export function PublicShell({ title, children }: { title: string; children: Reac
 
 // ------------------------------------------------------------------ homepage
 
-const DOES = [
-  { title: 'One library, both assistants', text: 'Import a skill once. People use the current approved version from Claude or ChatGPT.' },
-  { title: 'Nothing changes without review', text: 'Every new version waits for a reviewer, who sees exactly what changed before it is published.' },
-  { title: 'Runs by itself', text: 'Jobs run on a schedule on a machine you own, even when every laptop is off.' },
-  { title: 'Your data stays with you', text: 'The runner reads your data on your machine. end2end is told names, counts and times.' },
-  { title: 'A record for audit', text: 'Every change, approval, deployment and run is recorded with who did it and when.' },
-  { title: 'Notices what moved', text: 'A skill edited behind your back or a newly released model is flagged, and saved tests run again.' },
+const CHANGE = [
+  ['Where skills live', 'Laptops, chats and shared drives', 'One library'],
+  ['Versions', 'Files called FINAL (2), and nobody sure which is right', 'Every version kept, one of them published'],
+  ['Sign-off', 'None', 'A reviewer approves every change before it is used'],
+  ['The procedure', "In one person's head", 'Written down with the skill'],
+  ['Who can run it', 'Anyone who has the file', 'The people and groups you choose'],
+  ['Running it', 'By hand, when someone remembers', 'On a schedule, on your own machine'],
+  ['Proof for audit', 'None', 'Who changed it, who approved it, when it ran'],
 ];
 
 export function Home() {
-  // ?hero=4 previews drawing number 4 in place, so each can be judged on the real page.
-  const asked = Number(useSearchParams()[0].get('hero'));
-  const { Hero } = HEROES[(Number.isInteger(asked) && asked >= 1 && asked <= HEROES.length ? asked : DEFAULT_HERO) - 1]!;
   return (
-    <PublicShell title="end2end: one approved library of AI skills for your company">
+    <PublicShell title="end2end: from messy AI skills to a library you can audit and automate">
       <section className="home-hero">
-        <h1>One approved library of AI skills for your whole company</h1>
+        <h1>From messy AI skills to a library you can audit and automate</h1>
         <p className="home-lead">
-          end2end keeps the skills your teams use with Claude and ChatGPT in one place: reviewed, versioned, and run on a schedule on your own machines.
+          Your teams already depend on skills that nobody owns, versions or signs off. end2end turns them into one organized library, like GitHub
+          for your skills, and runs only the approved ones on a machine your company manages. We never read your data.
         </p>
         <p className="home-actions">
           <Link to="/how-it-works" className="button">
@@ -78,23 +77,55 @@ export function Home() {
             </Link>
           )}
         </p>
-        <Hero />
       </section>
 
-      <section className="section" aria-labelledby="does-h">
-        <h2 id="does-h">What it does</h2>
-        <ul className="home-grid">
-          {DOES.map((d) => (
-            <li key={d.title}>
-              <h3>{d.title}</h3>
-              <p>{d.text}</p>
-            </li>
-          ))}
-        </ul>
+      <Story />
+
+      <section className="section" aria-labelledby="change-h">
+        <h2 id="change-h">Before and after</h2>
+        <table className="table home-change">
+          <thead>
+            <tr>
+              <th scope="col">
+                <span className="sr-only">What</span>
+              </th>
+              <th scope="col">Messy, today</th>
+              <th scope="col">With end2end</th>
+            </tr>
+          </thead>
+          <tbody>
+            {CHANGE.map(([what, before, after]) => (
+              <tr key={what}>
+                <td>{what}</td>
+                <td>{before}</td>
+                <td>{after}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="section" aria-labelledby="help-h">
+        <h2 id="help-h">We help you get there</h2>
+        <p className="section-lead">You do not have to tidy up first. Start with the skills you have, however rough.</p>
+        <ol className="home-steps">
+          <li>
+            <h3>Bring what you have</h3>
+            <p>Drop in the skills your teams already use. A folder, a zip or a whole pack at once.</p>
+          </li>
+          <li>
+            <h3>We organize them with you</h3>
+            <p>Each one gets an owner, a reviewer, a version history and a written procedure.</p>
+          </li>
+          <li>
+            <h3>We help write what is missing</h3>
+            <p>Tell us the task and the answer you expect, and we help turn it into a skill in the same library.</p>
+          </li>
+        </ol>
       </section>
 
       <section className="section" aria-labelledby="where-h">
-        <h2 id="where-h">Where everything lives</h2>
+        <h2 id="where-h">We never read your data</h2>
         <p className="section-lead">Three places, and a firm line between them. The data your jobs read never passes through end2end.</p>
         <table className="table home-where">
           <thead>
@@ -127,9 +158,9 @@ export function Home() {
       <section className="section" aria-labelledby="safe-h">
         <h2 id="safe-h">Security, in plain words</h2>
         <ul className="home-list">
+          <li>Only an approved, published version of a skill can run. A copy edited on the machine is refused until the approved one is restored.</li>
           <li>Scheduled runs sign in to Claude with no API key. Your machine proves who it is through your own identity provider.</li>
           <li>Each organization's records are kept apart inside the database itself, and the server will not start if any table lacks that protection.</li>
-          <li>Passwords are stored only as salted hashes. Every upload is scanned for keys and tokens before it is saved.</li>
           <li>
             end2end is hosted on Render in the United States. Render's platform is audited to SOC 2 Type 2 and certified to ISO 27001. That covers
             Render's platform, not end2end itself.
@@ -148,32 +179,10 @@ export function Home() {
             Sign in
           </Link>
         </p>
-        <p className="hint center">end2end is in early access. Sign-in with Microsoft and scheduled runs with ChatGPT are not available yet.</p>
+        <p className="hint center">
+          end2end is in early access. Not available yet: choosing who can run each skill, sign-in with Microsoft, and scheduled runs with ChatGPT.
+        </p>
       </section>
-    </PublicShell>
-  );
-}
-
-/** All ten hero drawings on one page, numbered, for choosing between them. Not linked from anywhere. */
-export function HeroOptions() {
-  return (
-    <PublicShell title="Hero options · end2end">
-      <header className="page-head">
-        <h1>Ten ways to show the big picture</h1>
-        <p>Each one plays, holds for five seconds and starts again. Pick a number, or open one on the homepage to see it in place.</p>
-      </header>
-      {HEROES.map(({ name, says, Hero }, i) => (
-        <section key={name} className="hero-option" aria-labelledby={`hero-${i + 1}`}>
-          <h2 id={`hero-${i + 1}`}>
-            {i + 1}. {name}
-          </h2>
-          <p className="section-lead">{says}</p>
-          <Hero />
-          <p className="hero-use">
-            <Link to={`/?hero=${i + 1}`}>See number {i + 1} on the homepage</Link>
-          </p>
-        </section>
-      ))}
     </PublicShell>
   );
 }

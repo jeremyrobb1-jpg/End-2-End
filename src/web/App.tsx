@@ -9,7 +9,7 @@ import { HowItWorks } from './HowItWorks';
 import { Privacy, Terms } from './Legal';
 import { Library } from './Library';
 import { People, Reviews } from './People';
-import { HeroOptions, Home } from './Public';
+import { Home } from './Public';
 import { Runs } from './Runs';
 import { SkillPage } from './SkillPage';
 import { Vendors } from './Vendors';
@@ -250,7 +250,6 @@ export function App() {
         <Route path="/how-it-works" element={<HowItWorks />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/terms" element={<Terms />} />
-        <Route path="/hero-options" element={<HeroOptions />} />
         <Route path="*" element={<Main />} />
       </Routes>
     </BrowserRouter>
