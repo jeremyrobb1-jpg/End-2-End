@@ -279,6 +279,29 @@ export interface JobRun {
   model: string | null;
   tokens_in: number | null;
   tokens_out: number | null;
+  flags: Finding[];
+}
+
+/** One thing a health check or a run found: a flag is for someone to look at, a note is a change that may be fine. */
+export interface Finding {
+  kind: 'data' | 'model' | 'skill' | 'reference' | 'delivery';
+  level: 'flag' | 'note';
+  text: string;
+}
+
+export interface JobCheck {
+  id: string;
+  job_name: string;
+  skill_name: string;
+  computer: string;
+  status: 'ok' | 'flagged';
+  trigger: 'schedule' | 'person';
+  compared_with: string | null;
+  findings: Finding[];
+  checked_at: string;
+  seconds_since_check: number;
+  checks_kept: number;
+  flagged_since: string | null;
 }
 
 /** The IDs for signing in to Claude with no API key. Identifiers only. */

@@ -27,6 +27,9 @@ export const outside = {
   /** What Claude does on each turn, given how many turns it has already taken. */
   script: ((_turn: number, _body: any) => ({ text: 'Hello.' })) as (turn: number, body: any) => Step,
   failNext: 0,
+  /** The models Claude offers, and where each is in its life. A model not listed here does not exist. */
+  models: { 'claude-sonnet-5-5': 'active', 'claude-haiku-5-5': 'active' } as Record<string, 'active' | 'deprecated' | 'retired'>,
+  modelLookups: [] as string[],
   reset() {
     this.identityRequests = [];
     this.exchanges = [];
@@ -74,6 +77,14 @@ export async function startOutside(): Promise<{ url: string; close: () => Promis
       const token = `sk-ant-oat01-test-${outside.exchanges.length}`;
       outside.validTokens.add(token);
       return send(200, { access_token: token, token_type: 'Bearer', expires_in: outside.expiresIn, scope: 'workspace:developer' });
+    }
+    if (url.pathname.startsWith('/v1/models/') && req.method === 'GET') {
+      const id = decodeURIComponent(url.pathname.slice('/v1/models/'.length));
+      outside.modelLookups.push(id);
+      if (!outside.validTokens.has(String(req.headers.authorization ?? '').replace(/^Bearer /, ''))) return send(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid bearer token' } });
+      const life = outside.models[id];
+      if (!life) return send(404, { type: 'error', error: { type: 'not_found_error', message: `model: ${id}` } });
+      return send(200, { type: 'model', id, display_name: id, created_at: '2026-01-01T00:00:00Z', lifecycle: life, ...(life === 'active' ? {} : { retirement_date: '2027-03-01T00:00:00Z' }) });
     }
     if (url.pathname === '/v1/messages' && req.method === 'POST') {
       const body = await read(req);

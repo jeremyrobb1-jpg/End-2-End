@@ -4007,3 +4007,27 @@ fieldset.field .check {
 .matrix tbody tr:last-child th {
   border-bottom: 0;
 }
+
+/* ---------------------------------------------------------- job health */
+
+.findings {
+  display: grid;
+  gap: 4px;
+}
+
+.findings li.fail {
+  color: var(--removed);
+}
+
+.finding-kind {
+  font-weight: 600;
+}
+
+td .findings {
+  font-size: 14px;
+}
+
+.plain-list.findings {
+  list-style: none;
+  padding-left: 0;
+}

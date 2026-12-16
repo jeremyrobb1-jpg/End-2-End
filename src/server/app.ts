@@ -52,6 +52,7 @@ import {
 } from './evals.js';
 import { activityCsv, listActivity, readFilter, reviewTrailCsv } from './reports.js';
 import { inBackground } from './background.js';
+import { listChecks } from './health.js';
 import { accessOverview, canRead, canRun, getAccess, recordRefusal, refusal, requireRun, setAccess } from './access.js';
 import { checkSeal, evidencePack, makeSeal, recordStatus, witnesses } from './record.js';
 import { listRuns } from './runner.js';
@@ -615,6 +616,12 @@ export function createApp() {
     const skill = c.req.query('skill');
     if (skill && !UUID.test(skill)) return c.json({ error: 'not found' }, 404);
     return c.json({ runs: await withTenant(userId, orgId, (db) => listRuns(db, skill)) });
+  });
+
+  // The newest health check of every job on every runner machine.
+  app.get('/api/checks', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json({ checks: await withTenant(userId, orgId, (db) => listChecks(db)) });
   });
 
   app.get('/api/attention', async (c) => {

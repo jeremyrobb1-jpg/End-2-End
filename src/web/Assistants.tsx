@@ -322,6 +322,10 @@ export function Assistants({ me }: { me: Me }) {
           you can see the machine is alive.
         </p>
         <p className="section-lead">
+          Between runs it checks what each job depends on: the shape of the data, the model, the skill, and the files carried forward. Anything
+          that changed since the last good run is flagged on the Runs page, and the job still runs.
+        </p>
+        <p className="section-lead">
           The same machine keeps end2end honest. Once a day it saves a seal of the activity record in its own folder, and checks the record against
           the seal from the day before. If history here were ever rewritten, your machine would say so.
         </p>

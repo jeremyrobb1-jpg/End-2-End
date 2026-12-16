@@ -11,6 +11,7 @@ import { writeArchive } from './archive.js';
 import { type Db, audit, withTenant } from './db.js';
 import { InputError } from './skills.js';
 import { canRun, recordRefusal, refusal } from './access.js';
+import { cleanFindings, reportCheck } from './health.js';
 import { witnessSeal } from './record.js';
 import { getFederation, heartbeat } from './unattended.js';
 
@@ -106,6 +107,9 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
   const model = short(body.model, 80) || null;
   const count = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 2_000_000_000 ? v : null);
 
+  // What was different from the job's last good run. Short sentences with counts; the run went ahead regardless.
+  const flags = cleanFindings(body.flags, 12);
+
   const skill = (await db.query<{ id: string }>('select id from skills where name = $1', [skillName])).rows[0];
   let matches = false;
   if (skill && fingerprint) {
@@ -114,11 +118,11 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
   }
   const row = await db.query<{ id: string }>(
     `insert into job_runs (org_id, user_id, skill_id, skill_name, skill_version, fingerprint, matches_published, job_name, period, status,
-                           started_at, duration_ms, computer, sources, outputs, error, trigger, model, tokens_in, tokens_out)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) returning id`,
+                           started_at, duration_ms, computer, sources, outputs, error, trigger, model, tokens_in, tokens_out, flags)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) returning id`,
     [ctx.orgId, ctx.userId, skill?.id ?? null, skillName, version, fingerprint, matches, jobName, period, status, started.toISOString(), Math.round(duration),
      short(body.computer, 80), JSON.stringify(sources), JSON.stringify(outputs), status === 'failed' ? short(body.error, 500) || 'No reason was given.' : null,
-     trigger, model, count(body.tokens_in), count(body.tokens_out)],
+     trigger, model, count(body.tokens_in), count(body.tokens_out), JSON.stringify(flags)],
   );
   await audit(db, {
     orgId: ctx.orgId,
@@ -127,7 +131,7 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
     targetType: 'skill',
     targetId: skill?.id,
     source: 'runner',
-    detail: { job: jobName, skill: skillName, version, ...(period ? { period } : {}), ...(trigger === 'schedule' ? { started: 'on a schedule' } : {}), ...(matches ? {} : { warning: 'skill files did not match the approved version' }) },
+    detail: { job: jobName, skill: skillName, version, ...(period ? { period } : {}), ...(trigger === 'schedule' ? { started: 'on a schedule' } : {}), ...(matches ? {} : { warning: 'skill files did not match the approved version' }), ...(flags.some((f) => f.level === 'flag') ? { to_look_at: flags.filter((f) => f.level === 'flag').length } : {}) },
   });
   // A run that finished with a skill its person may not run means a copy was used after access was taken away. Say so.
   if (skill && status === 'succeeded' && !(await canRun(db, skill.id, ctx.userId))) {
@@ -139,7 +143,7 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
 export async function listRuns(db: Db, skillId?: string) {
   const r = await db.query(
     `select r.id, r.skill_id, r.skill_name, r.skill_version, r.matches_published, r.job_name, r.period, r.status, r.started_at, r.duration_ms,
-            r.computer, r.sources, r.outputs, r.error, r.trigger, r.model, r.tokens_in, r.tokens_out, u.display_name as person,
+            r.computer, r.sources, r.outputs, r.error, r.trigger, r.model, r.tokens_in, r.tokens_out, r.flags, u.display_name as person,
             (select published_version from skills s where s.id = r.skill_id) as published_version
        from job_runs r left join users u on u.id = r.user_id
       where ($1::uuid is null or r.skill_id = $1)
@@ -210,6 +214,12 @@ export function runnerRoutes(bearer: express.RequestHandler): express.Router {
   router.post('/record/seal', express.json({ limit: '8kb' }), safely(async (req, res) => {
     const ctx = who(req);
     res.json(await withTenant(ctx.userId, ctx.orgId, (db) => witnessSeal(db, ctx, req.body)));
+  }));
+
+  // What the health check found for one job. Names of sources and counts.
+  router.post('/checks', express.json({ limit: '64kb' }), safely(async (req, res) => {
+    const ctx = who(req);
+    res.status(201).json(await withTenant(ctx.userId, ctx.orgId, (db) => reportCheck(db, ctx, (req.body ?? {}) as Record<string, unknown>)));
   }));
 
   router.post('/heartbeat', express.json({ limit: '64kb' }), safely(async (req, res) => {

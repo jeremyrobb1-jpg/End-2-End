@@ -3,11 +3,12 @@
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { api } from './auth.js';
+import { type Baseline, type Finding, jobFolder, readBaseline, runFindings, writeBaseline } from './baseline.js';
 import { pythonFor, runPython } from './python.js';
 import { type Schedule, validateSchedule } from './schedule.js';
 import { skillDir, skillMeta, syncSkills, verifySkill } from './skills.js';
 import { type Source, type SourceResult, runSource, validateSource } from './sources.js';
-import { COMPUTER, Refused, SLUG, dir, exists, inside, readJson, writeJson } from './store.js';
+import { COMPUTER, Refused, SLUG, dir, exists, inside, readJson, sha256, writeJson } from './store.js';
 
 export interface Job {
   name: string;
@@ -17,6 +18,8 @@ export interface Job {
   sources: Source[];
   /** When the unattended runner starts this job by itself. A job without one only runs when someone asks. */
   schedule?: Schedule;
+  /** How often the health check looks at this job between runs. Weekly when not given. */
+  check?: 'daily' | 'weekly' | 'monthly';
   updated_at: string;
 }
 
@@ -66,7 +69,9 @@ export function saveJob(input: Record<string, unknown>): Job {
   if (sources.length > 12) throw new Refused('A job can have at most 12 sources.');
   if (new Set(sources.map((s) => s.name)).size !== sources.length) throw new Refused('Each source in a job needs its own name.');
   const schedule = input.schedule === undefined || input.schedule === null ? undefined : validateSchedule(input.schedule);
-  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), updated_at: new Date().toISOString() };
+  const check = input.check === undefined || input.check === null ? undefined : input.check;
+  if (check !== undefined && check !== 'daily' && check !== 'weekly' && check !== 'monthly') throw new Refused('check must be daily, weekly or monthly. It says how often the health check looks at this job.');
+  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), ...(check ? { check } : {}), updated_at: new Date().toISOString() };
   writeJson(jobFile(name), job);
   return job;
 }
@@ -222,6 +227,19 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
   state.finished = true;
   writeJson(path.join(root, '.run.json'), state);
 
+  // What changed since the last good run. The run is not stopped by any of it: it is flagged.
+  const flags: Finding[] = state.sources.length ? runFindings(readBaseline(job), { skill_version: state.skill_version, model: state.meta?.model ?? null, sources: state.sources }) : [];
+  if (flags.length) writeJson(path.join(root, '.flags.json'), flags);
+  if (status === 'succeeded') {
+    const savedDir = path.join(jobFolder(job), 'saved');
+    const baseline: Baseline = {
+      at: new Date().toISOString(), run, period: state.period, skill_version: state.skill_version, model: state.meta?.model ?? null,
+      sources: state.sources.map((s) => ({ name: s.name, kind: s.kind, rows: s.rows, columns: s.columns, ...(s.kind === 'file' && exists(path.join(root, s.file)) ? { sha256: sha256(readFileSync(path.join(root, s.file))) } : {}) })),
+      kept: exists(savedDir) ? readdirSync(savedDir).sort().map((f) => ({ file: f, sha256: sha256(readFileSync(path.join(savedDir, f))) })) : [],
+    };
+    writeBaseline(job, baseline);
+  }
+
   // The whole report. Names, counts and times: nothing from inside the data.
   const report = {
     job, skill: state.skill, skill_version: state.skill_version, fingerprint: state.fingerprint, period: state.period, status,
@@ -230,6 +248,7 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
     ...(status === 'failed' ? { error: String(input.error ?? '').slice(0, 500) } : {}),
     ...(state.meta ? { trigger: state.meta.trigger, ...(state.meta.model ? { model: state.meta.model } : {}) } : {}),
     ...(Number.isInteger(input.tokens_in) ? { tokens_in: input.tokens_in } : {}), ...(Number.isInteger(input.tokens_out) ? { tokens_out: input.tokens_out } : {}),
+    ...(flags.length ? { flags: flags.map((f) => ({ kind: f.kind, level: f.level, text: f.text })) } : {}),
   };
   let reported = false;
   let matches: boolean | null = null;
@@ -241,7 +260,7 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
     reported = false;
   }
   if (!reported) writeJson(path.join(dir('unsent'), `${run.replace('/', '--')}.json`), report);
-  return { status, delivered, kept_for_next_time: kept, reported_to_end2end: reported, ran_the_approved_version: matches, what_was_reported: report };
+  return { status, delivered, kept_for_next_time: kept, reported_to_end2end: reported, ran_the_approved_version: matches, changed_since_last_good_run: flags.map((f) => f.local ?? f.text), what_was_reported: report };
 }
 
 /** A run that could not even start (no sign-in to the AI vendor, say) is still a failed run, and end2end is told. */

@@ -57,11 +57,17 @@ export function Privacy() {
         </li>
         <li>
           <strong>Summaries of runs.</strong> For each run of a skill: the job and skill names, the version, the period, row counts, output file
-          names, start time and duration, the name of the machine, the model used and token counts, and a short reason if it failed.
+          names, start time and duration, the name of the machine, the model used and token counts, a short reason if it failed, and short notes on
+          what was different from the job's last good run, as counts (for example, how many columns are gone).
         </li>
         <li>
-          <strong>Runner check-ins.</strong> For each machine running the unattended runner: its name, the runner version, and the names and schedules
-          of its jobs.
+          <strong>Health checks.</strong> For each job, what the runner found when it checked the things the job depends on: whether anything
+          changed, with the names you gave your sources, counts, the model's name and the names of files the job carries forward. Column names and
+          folder paths stay on your machine.
+        </li>
+        <li>
+          <strong>Runner check-ins.</strong> For each machine running the unattended runner: its name, the runner version, the names and schedules
+          of its jobs, and whether our activity record still matches the seal that machine keeps.
         </li>
         <li>
           <strong>Connections to AI vendors.</strong> If an admin enters an API key for Claude or ChatGPT, it is stored encrypted and never shown

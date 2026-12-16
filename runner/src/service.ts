@@ -5,6 +5,7 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { api, beginSignIn, isSignedIn } from './auth.js';
+import { checkDueJobs, checkJob, describeCheck } from './health.js';
 import { getJob, listJobs, saveJob, sendUnsent } from './jobs.js';
 import { describeSchedule, scheduleState } from './schedule.js';
 import { VERSION, checkIn, checkKeyless, noteKeyless, say, scheduled, tick } from './scheduler.js';
@@ -43,6 +44,7 @@ async function serve() {
   say(`keyless sign-in: ${first}`);
   for (const { job, state } of scheduled(new Date())) say(`${job.name}: ${describeSchedule(job.schedule)}; next run ${state.next_run_at}`);
   await watchRecord();
+  await checkDueJobs(say);
   await checkIn();
 
   let stopping = false;
@@ -63,6 +65,7 @@ async function serve() {
         lastCheckIn = Date.now();
         await sendUnsent().catch(() => 0);
         await watchRecord();
+        await checkDueJobs(say);
         await checkIn();
       }
     })()
@@ -89,6 +92,7 @@ const HELP = `end2end unattended runner ${VERSION}
   jobs                The jobs on this machine and when each runs next.
   check               Test keyless sign-in to Claude. Asks Claude nothing and costs nothing.
   run <job> [period]  Run one job now, with no person. period looks like 2026-02.
+  health [job]        Check what a job depends on: its data, model, skill and carried-over files. Reads no model and stops nothing.
   seals               Check end2end's activity record against the seal kept on this machine, and keep a new seal.
   serve               Stay running and follow the schedules. This is what the machine runs all the time.
 
@@ -110,6 +114,15 @@ async function main() {
       const me = isSignedIn() ? await api('/runner/me').then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
       console.log(JSON.stringify({ signed_in: isSignedIn(), account: me, end2end: SERVER, machine: COMPUTER, folder: HOME, version: VERSION, skills: localSkills().map((s) => `${s.name} v${s.version}`), jobs: listJobs().map((j) => j.name) }, null, 2));
       return;
+    }
+    case 'health': {
+      const names = rest[0] ? [getJob(rest[0]).name] : listJobs().map((j) => j.name);
+      const out = [];
+      for (const name of names) {
+        const r = await checkJob(name, 'person');
+        out.push({ job: r.job, status: r.status === 'ok' ? 'nothing to look at' : 'flagged', compared_with: r.compared_with ?? 'no good run yet', checked: describeCheck(getJob(name)), told_end2end: r.reported, findings: r.findings.map((f) => `${f.level === 'flag' ? 'LOOK' : 'changed'}: ${f.local ?? f.text}`) });
+      }
+      return void console.log(JSON.stringify(out, null, 2));
     }
     case 'seals': {
       const w = await witness(true);

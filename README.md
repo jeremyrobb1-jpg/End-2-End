@@ -108,6 +108,19 @@ A skill is open to everyone in the organization (the default, and how every exis
 
 Tests: `tests/access.test.ts`.
 
+## The health check
+
+Between runs, the runner machine checks everything a recurring job depends on and says what changed since the job's last good run (`runner/src/health.ts`, `runner/src/baseline.ts`). It reads the data's shape and deletes what it read, sends no question to a model, and stops nothing: a flagged job still runs on schedule.
+
+- **Baseline.** Each good run leaves `jobs/<name>/baseline.json` on the machine: the period, skill version, model, each source's row count and column names, and a fingerprint of every file the job carries forward.
+- **What is checked.** Data: every source is read as a run would read it, for the period of the last good run. Columns gone, no rows, or rows changed by more than half are flags; new columns, a changed row count for a period already run, and a changed source file are notes. Model: one lookup of the model at the vendor (`GET /v1/models/{id}`); missing, retired or deprecated is a flag, a different model than last time is a note. Skill: no longer published or no longer allowed for the machine's account is a flag; a new approved version is a note. Carried-over files: missing or edited outside a run is a flag. Delivery folder: not writable is a flag.
+- **When.** By itself in `serve`, weekly unless the job says `"check": "daily"` or `"monthly"`. On demand with `node end2end-runner-service.mjs health [job]`. Every run is also compared with the baseline, and what differs is attached to the run.
+- **What end2end hears.** `POST /runner/checks`: the job, and each finding as a kind, a level and one sentence with source names and counts. Column names, folder paths and the database's own error text stay in `jobs/<name>/health-log.jsonl` on the machine. end2end works the status out from the findings itself, keeps the newest sixty checks per job and machine, and records `job.check_flagged` and `job.check_cleared` when a job changes state.
+- **Where it shows.** "Job health" on the Runs page, flagged jobs first; flags and notes under each run.
+- **Limits.** The model lookup was tested against a stand-in; how the real service marks a deprecated model is read loosely from its documentation. A flag is shown and recorded, not sent to anyone: there is no email or Teams message yet. Only Claude is supported. File sources that are not CSV are checked for presence and change, not shape. The delivery-folder check has no automated test.
+
+Tests: `tests/health.test.ts`.
+
 ## The record as evidence
 
 The activity record was append-only by rule: no policy allows an update or a delete, and triggers reject both. That stops the application. It does not stop someone holding the database owner's password, which includes whoever operates end2end. Migration 012 makes the record tamper-evident instead of only rule-protected.

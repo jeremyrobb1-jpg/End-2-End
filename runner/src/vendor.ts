@@ -140,3 +140,33 @@ export async function askClaude(k: Keyless, body: Record<string, unknown>): Prom
     return out;
   }
 }
+
+export interface ModelState {
+  state: 'active' | 'deprecated' | 'retired' | 'missing' | 'unknown';
+  /** When Claude says the model goes away, if it says. */
+  retires?: string;
+  reason?: string;
+}
+
+/** Ask Claude whether the model a job depends on is still offered. Costs nothing: no question is sent to a model. */
+export async function modelState(k: Keyless): Promise<ModelState> {
+  const { token } = await vendorToken(k);
+  let res: Response;
+  try {
+    res = await fetch(`${vendorBase()}/v1/models/${encodeURIComponent(k.model)}`, {
+      headers: { authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01', ...(k.workspace_id ? { 'anthropic-workspace-id': k.workspace_id } : {}) },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    return { state: 'unknown', reason: 'Claude could not be reached' };
+  }
+  if (res.status === 404) return { state: 'missing' };
+  if (!res.ok) return { state: 'unknown', reason: `Claude answered ${res.status}` };
+  const info = (await res.json().catch(() => ({}))) as Record<string, any>;
+  // Claude reports where a model is in its life. The exact shape is read loosely on purpose.
+  const life = [info.lifecycle, info.lifecycle?.state, info.lifecycle?.status, info.status].find((v) => typeof v === 'string') as string | undefined;
+  const when = [info.retirement_date, info.retires_at, info.lifecycle?.retirement_date, info.lifecycle?.retires_at, info.deprecated_at, info.lifecycle?.deprecated_at].find((v) => typeof v === 'string' && !Number.isNaN(new Date(v).getTime())) as string | undefined;
+  if (life === 'retired') return { state: 'retired', ...(when ? { retires: when.slice(0, 10) } : {}) };
+  if (life === 'deprecated') return { state: 'deprecated', ...(when ? { retires: when.slice(0, 10) } : {}) };
+  return { state: 'active' };
+}

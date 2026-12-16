@@ -30,6 +30,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'version.rollback_proposed': 'Rollback proposed',
   'assistant.connected': 'Assistant connected',
   'assistant.disconnected': 'Assistant disconnected',
+  'job.check_flagged': 'Health check flagged a job',
+  'job.check_cleared': 'Health check: the job is healthy again',
   'record.sealed': 'Seal of the record taken',
   'record.exported': 'Evidence pack downloaded',
   'record.mismatch_reported': 'A runner machine reported the record does not match its seal',

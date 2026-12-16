@@ -1,6 +1,75 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { type JobRun, type RunnerMachine, formatWhen, useJson } from './api';
+import { type Finding, type JobCheck, type JobRun, type RunnerMachine, formatWhen, useJson } from './api';
+
+const KIND: Record<Finding['kind'], string> = { data: 'Data', model: 'Model', skill: 'Skill', reference: 'Carried-over file', delivery: 'Delivery' };
+
+/** Flags first, then notes, each with what it is about. */
+function Findings({ list }: { list: Finding[] }) {
+  const ordered = [...list].sort((a, b) => Number(b.level === 'flag') - Number(a.level === 'flag'));
+  return (
+    <ul className="plain-list findings">
+      {ordered.map((f, i) => (
+        <li key={i} className={f.level === 'flag' ? 'fail' : 'muted'}>
+          <span className="finding-kind">{KIND[f.kind] ?? 'Data'}:</span> {f.text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What the health check found for each job: the things a recurring job depends on, compared with its last good run. */
+export function JobHealth({ checks }: { checks: JobCheck[] }) {
+  const flagged = checks.filter((c) => c.status === 'flagged').length;
+  return (
+    <section className="section" aria-labelledby="health-h">
+      <h2 id="health-h">Job health</h2>
+      <p className="section-lead">
+        Between runs, the runner machine checks what each job depends on: the shape of its data, the model, the skill, and the files it carries
+        forward. It compares them with the job's last good run. A flag does not stop the job. It tells you before the run does.
+      </p>
+      <p className={`access-now ${flagged ? 'fail' : ''}`} role={flagged ? 'alert' : undefined}>
+        {flagged ? `${flagged} of ${checks.length} ${checks.length === 1 ? 'job has' : 'jobs have'} something to look at.` : checks.length === 1 ? 'The one job checked has nothing to look at.' : `All ${checks.length} jobs checked have nothing to look at.`}
+      </p>
+      <table className="table">
+        <thead>
+          <tr>
+            <th scope="col">Job</th>
+            <th scope="col">Health</th>
+            <th scope="col">What was found</th>
+            <th scope="col">Checked</th>
+          </tr>
+        </thead>
+        <tbody>
+          {checks.map((c) => {
+            const stale = c.seconds_since_check > 35 * 86_400;
+            return (
+              <tr key={c.id}>
+                <td>
+                  {c.job_name}
+                  <span className="sub mono nowrap">{c.skill_name}</span>
+                  {c.computer ? <span className="sub">{c.computer}</span> : null}
+                </td>
+                <td className={c.status === 'flagged' ? 'fail' : 'pass'}>
+                  {c.status === 'flagged' ? 'Flagged' : 'Healthy'}
+                  {c.status === 'flagged' && c.flagged_since ? <span className="sub">Since {formatWhen(c.flagged_since)}</span> : null}
+                  {c.status === 'flagged' ? <span className="sub">The job still runs</span> : null}
+                </td>
+                <td>{c.findings.length === 0 ? <span className="muted">Nothing changed since the last good run</span> : <Findings list={c.findings} />}</td>
+                <td className={stale ? 'fail' : 'muted'}>
+                  <span className="nowrap">{formatWhen(c.checked_at)}</span>
+                  <span className="sub">{c.trigger === 'person' ? 'Asked for by a person' : 'By itself'}</span>
+                  <span className="sub">{c.compared_with ? `Compared with ${/^\d{4}-\d{2}$/.test(c.compared_with) ? `the run for ${c.compared_with}` : `the run of ${c.compared_with}`}` : 'No good run yet to compare with'}</span>
+                  {stale ? <span className="sub">No check for over a month</span> : null}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
 
 const seconds = (ms: number) => (ms < 1000 ? 'under 1 s' : ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
@@ -44,6 +113,12 @@ export function RunsTable({ runs, showSkill }: { runs: JobRun[]; showSkill: bool
               {r.status === 'succeeded' ? 'Succeeded' : 'Failed'}
               {r.error ? <span className="sub">{r.error}</span> : null}
               {r.outputs.length > 0 ? <span className="sub">Made {r.outputs.join(', ')}</span> : null}
+              {r.flags?.length ? (
+                <>
+                  <span className="sub">Different from the last good run:</span>
+                  <Findings list={r.flags} />
+                </>
+              ) : null}
             </td>
             <td>
               {r.sources.length === 0 ? (
@@ -156,6 +231,7 @@ export function Runs() {
   }, []);
   const runs = useJson<{ runs: JobRun[] }>(`/api/runs?r=${beat}`);
   const machines = useJson<{ runners: RunnerMachine[] }>(`/api/runners?r=${beat}`);
+  const checks = useJson<{ checks: JobCheck[] }>(`/api/checks?r=${beat}`);
   return (
     <>
       <header className="page-head">
@@ -167,6 +243,7 @@ export function Runs() {
         your machines for end2end.
       </p>
       {machines.state === 'ready' && machines.data.runners.length > 0 ? <RunnerMachines machines={machines.data.runners} /> : null}
+      {checks.state === 'ready' && checks.data.checks.length > 0 ? <JobHealth checks={checks.data.checks} /> : null}
       {runs.state === 'loading' ? (
         <p className="state">Loading…</p>
       ) : runs.state === 'error' ? (
