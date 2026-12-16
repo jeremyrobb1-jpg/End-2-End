@@ -53,6 +53,7 @@ import {
 import { activityCsv, listActivity, readFilter, reviewTrailCsv } from './reports.js';
 import { inBackground } from './background.js';
 import { listChecks } from './health.js';
+import { listJobSettings, saveJobSettings } from './jobsettings.js';
 import { accessOverview, canRead, canRun, getAccess, recordRefusal, refusal, requireRun, setAccess } from './access.js';
 import { checkSeal, evidencePack, makeSeal, recordStatus, witnesses } from './record.js';
 import { listRuns } from './runner.js';
@@ -616,6 +617,19 @@ export function createApp() {
     const skill = c.req.query('skill');
     if (skill && !UUID.test(skill)) return c.json({ error: 'not found' }, 404);
     return c.json({ runs: await withTenant(userId, orgId, (db) => listRuns(db, skill)) });
+  });
+
+  // Changing a job from the website: when it runs, and which members are told.
+  app.get('/api/job-settings', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json(await withTenant(userId, orgId, async (db, role) => ({ settings: await listJobSettings(db), canEdit: role === 'admin' || role === 'maintainer' })));
+  });
+
+  app.put('/api/job-settings', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const saved = await withTenant(userId, orgId, (db, role) => saveJobSettings(db, { orgId, userId }, role, body));
+    return saved ? c.json(saved) : c.json({ error: 'That machine has not reported a job with that name.' }, 404);
   });
 
   // The newest health check of every job on every runner machine.

@@ -124,6 +124,31 @@ const when = (v: unknown) => {
   return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
 };
 
+/** What a machine says about one job, so the website can show and change it. Kept to known fields, names and counts. */
+function jobSettingsReported(s: Record<string, unknown>) {
+  const may = (s.may ?? {}) as Record<string, unknown>;
+  const sched = s.schedule && typeof s.schedule === 'object' ? (s.schedule as Record<string, unknown>) : null;
+  return {
+    schedule: sched
+      ? { cadence: short(sched.cadence, 10), time: short(sched.time, 5), timezone: short(sched.timezone, 60), period: short(sched.period, 20), ...(Number.isInteger(sched.weekday) ? { weekday: sched.weekday } : {}), ...(Number.isInteger(sched.day) ? { day: sched.day } : {}) }
+      : null,
+    paused: s.paused === true,
+    check: s.check === 'daily' || s.check === 'monthly' ? s.check : 'weekly',
+    vendor: s.vendor === 'openai' ? 'openai' : 'anthropic',
+    may: { schedule: may.schedule !== false, recipients: may.recipients === 'files' ? 'files' : may.recipients === false ? false : 'message' },
+    web_rev: Number.isInteger(s.web_rev) ? (s.web_rev as number) : 0,
+    web_refused: (Array.isArray(s.web_refused) ? s.web_refused : []).slice(0, 5).map((r) => short(r, 300)).filter(Boolean),
+    tell: (Array.isArray(s.tell) ? s.tell : []).slice(0, 30).map((t) => {
+      const o = (t ?? {}) as Record<string, unknown>;
+      return {
+        via: o.via === 'website' ? 'website' : 'machine', kind: o.kind === 'teams' ? 'teams' : 'email',
+        on: (Array.isArray(o.on) ? o.on : []).filter((e) => e === 'success' || e === 'failure' || e === 'flag'),
+        ...(Number.isInteger(o.people) ? { people: o.people } : {}), attach: o.attach === true,
+      };
+    }),
+  };
+}
+
 /** A runner machine saying it is alive and what it has scheduled. Names and times only. */
 export async function heartbeat(db: Db, ctx: { orgId: string; userId: string; computer: string }, body: Record<string, unknown>) {
   const computer = short(body.computer, 80) || ctx.computer;
@@ -135,6 +160,7 @@ export async function heartbeat(db: Db, ctx: { orgId: string; userId: string; co
       next_run_at: when(o.next_run_at), last_run_at: when(o.last_run_at),
       last_status: o.last_status === 'succeeded' || o.last_status === 'failed' ? o.last_status : null,
       running: o.running === true,
+      ...(o.settings && typeof o.settings === 'object' ? { settings: jobSettingsReported(o.settings as Record<string, unknown>) } : {}),
     };
   }).filter((j) => j.name);
   // What the machine found when it compared the record here with the seal it keeps. Older runners send nothing.

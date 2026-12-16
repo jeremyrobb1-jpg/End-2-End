@@ -13,6 +13,7 @@ import { VERSION, checkIn, checkKeyless, noteKeyless, say, scheduled, tick } fro
 import { localSkills, syncSkills } from './skills.js';
 import { COMPUTER, HOME, Refused, SERVER, readJson } from './store.js';
 import { runUnattended } from './unattended.js';
+import { applyWebSettings } from './websettings.js';
 import { keptSeals, sealsFile, witness } from './witness.js';
 
 let saidRecord = '';
@@ -44,6 +45,7 @@ async function serve() {
   noteKeyless(first);
   say(`keyless sign-in: ${first}`);
   for (const { job, state } of scheduled(new Date())) say(`${job.name}: ${describeSchedule(job.schedule)}; next run ${state.next_run_at}`);
+  await applyWebSettings(say);
   await watchRecord();
   await checkDueJobs(say);
   await checkIn();
@@ -65,6 +67,7 @@ async function serve() {
       if (Date.now() - lastCheckIn >= Math.min(60_000, every * 2)) {
         lastCheckIn = Date.now();
         await sendUnsent().catch(() => 0);
+        await applyWebSettings(say);
         await watchRecord();
         await checkDueJobs(say);
         await checkIn();

@@ -7,6 +7,7 @@ import { describeSchedule, nextAfter, periodFor, saveScheduleState, scheduleStat
 import { COMPUTER, Refused } from './store.js';
 import { runUnattended } from './unattended.js';
 import { type Vendor, KeylessRefused, aiName, forgetVendorToken, keylessSettings, vendorToken } from './vendor.js';
+import { allowed, webState } from './websettings.js';
 import { lastWitnessed } from './witness.js';
 
 declare const __VERSION__: string;
@@ -45,16 +46,29 @@ const startedAt = new Date().toISOString();
 
 export function scheduled(now: Date) {
   return listJobs()
-    .filter((j): j is Job & { schedule: NonNullable<Job['schedule']> } => Boolean(j.schedule))
+    .filter((j): j is Job & { schedule: NonNullable<Job['schedule']> } => Boolean(j.schedule) && !j.paused)
     .map((job) => ({ job, state: scheduleState(job.name, job.schedule, now) }));
 }
 
 export async function checkIn() {
   const now = new Date();
-  const jobs = scheduled(now).map(({ job, state }) => ({
-    name: job.name, skill: job.skill, schedule: describeSchedule(job.schedule), next_run_at: state.next_run_at,
-    last_run_at: state.last_run_at ?? null, last_status: state.last_status ?? null, running: running === job.name,
-  }));
+  // Every job on the machine, scheduled or not, with what the website needs to show and change it. Names, times and counts.
+  const jobs = listJobs().map((job) => {
+    const state = job.schedule ? scheduleState(job.name, job.schedule, now) : null;
+    const web = webState(job.name);
+    return {
+      name: job.name, skill: job.skill, schedule: job.schedule ? `${describeSchedule(job.schedule)}${job.paused ? ' (paused)' : ''}` : 'No schedule: runs only when asked',
+      next_run_at: state && !job.paused ? state.next_run_at : null, last_run_at: state?.last_run_at ?? null, last_status: state?.last_status ?? null, running: running === job.name,
+      settings: {
+        schedule: job.schedule ?? null, paused: job.paused === true, check: job.check ?? 'weekly', vendor: job.vendor ?? 'anthropic', may: allowed(job),
+        web_rev: web?.rev ?? 0, web_refused: web?.refused ?? [],
+        tell: [
+          ...(job.notify ?? []).map((c) => ({ via: 'machine', kind: c.kind, on: c.on ?? ['success', 'failure', 'flag'], ...(c.kind === 'email' ? { people: c.to.length, attach: c.attach === true } : {}) })),
+          ...(job.notify_web ?? []).map((c) => ({ via: 'website', kind: c.kind, on: c.on ?? [], ...(c.kind === 'email' ? { people: c.to.length, attach: c.attach === true } : {}) })),
+        ],
+      },
+    };
+  });
   await api('/runner/heartbeat', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ computer: COMPUTER, version: VERSION, started_at: startedAt, keyless: keyless.startsWith('ok') ? 'ok' : keyless, jobs, record: lastWitnessed() ?? undefined }),

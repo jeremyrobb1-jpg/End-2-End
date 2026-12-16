@@ -4031,3 +4031,105 @@ td .findings {
   list-style: none;
   padding-left: 0;
 }
+
+/* ---------------------------------------------------------- changing a job from the website */
+
+.job-change {
+  margin-top: 6px;
+}
+
+.form.settings.job-form {
+  margin-top: 24px;
+  max-width: 640px;
+  display: grid;
+  gap: 24px;
+}
+
+/* Inside this form the grid sets the rhythm, so the parts drop their own margins. */
+.job-form > *,
+.job-form .field,
+.job-form .grid-fields .field {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.job-form > h3 + .hint {
+  margin-top: -16px;
+}
+
+.job-form fieldset.choice {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.job-form fieldset.choice > *:not(legend) {
+  margin: 0;
+}
+
+.job-form fieldset:disabled {
+  opacity: 0.6;
+}
+
+.job-form .actions {
+  margin-top: 0;
+}
+
+.job-form h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.job-form > .hint {
+  text-align: center;
+}
+
+.grid-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.grid-fields .check-line {
+  grid-column: 1 / -1;
+}
+
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tell-list .when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+.tell-list .when label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sub.waiting {
+  color: var(--notice-ink);
+}
+
+.job-form select:disabled,
+.job-form input:disabled {
+  opacity: 0.6;
+}
+
+.job-form fieldset:disabled select:disabled,
+.job-form fieldset:disabled input:disabled {
+  opacity: 1;
+}

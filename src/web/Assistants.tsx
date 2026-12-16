@@ -368,7 +368,8 @@ export function Assistants({ me }: { me: Me }) {
               <td>Add jobs</td>
               <td>
                 Save each job with <code>add-job</code>: the skill, where the data comes from, the output folder and the schedule. A job set up with
-                Claude on a PC can be copied across as it is. Add <code>"vendor": "chatgpt"</code> to have ChatGPT do the work.
+                Claude on a PC can be copied across as it is. Add <code>"vendor": "chatgpt"</code> to have ChatGPT do the work. After that, the
+                schedule can be changed on the Runs page with no visit to the machine.
               </td>
             </tr>
             <tr>
@@ -376,7 +377,8 @@ export function Assistants({ me }: { me: Me }) {
               <td>
                 Add <code>"notify"</code> to a job to post to a Teams channel or email people when it finishes, fails or is flagged. The machine
                 sends through your own Teams and your own mail server: save the mail server once with <code>set-mail</code>, and try it with{' '}
-                <code>notify-test</code>. end2end is told only that a message went out, and to how many people.
+                <code>notify-test</code>. end2end is told only that a message went out, and to how many people. Members and groups can also be chosen on
+                the Runs page; they get the message, not the files, unless the job file says <code>"website": {'{'} "recipients": "files" {'}'}</code>.
               </td>
             </tr>
             <tr>

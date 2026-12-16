@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { JobSettingsForm, type SavedSetting, changeState } from './JobSettings';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type Finding, type JobCheck, type JobRun, type Notice, type RunnerMachine, formatWhen, useJson } from './api';
 
 const KIND: Record<Finding['kind'], string> = { data: 'Data', model: 'Model', skill: 'Skill', reference: 'Carried-over file', delivery: 'Delivery' };
@@ -173,8 +174,26 @@ const ago = (seconds: number) =>
   seconds < 90 ? `${Math.max(seconds, 1)} s ago` : seconds < 5400 ? `${Math.round(seconds / 60)} min ago` : seconds < 172_800 ? `${Math.round(seconds / 3600)} hours ago` : `${Math.round(seconds / 86_400)} days ago`;
 
 /** The always-on machines that run jobs with nobody present: alive or not, and what each will run next. */
-export function RunnerMachines({ machines }: { machines: RunnerMachine[] }) {
+export function RunnerMachines({ machines, onChanged }: { machines: RunnerMachine[]; onChanged?: () => void }) {
   const now = Date.now();
+  const [refresh, setRefresh] = useState(0);
+  const web = useJson<{ settings: SavedSetting[]; canEdit: boolean }>(`/api/job-settings?r=${refresh}:${machines.map((m) => m.seconds_since_seen).join()}`);
+  const [editing, setEditing] = useState<{ machine: string; job: string } | null>(null);
+  const [note, setNote] = useState('');
+  const savedFor = (computer: string, job: string) => (web.state === 'ready' ? web.data.settings.find((x) => x.computer === computer && x.job_name === job) : undefined);
+  const canEdit = web.state === 'ready' && web.data.canEdit;
+  const open = editing ? machines.find((m) => m.id === editing.machine) : undefined;
+  const openJob = open?.jobs.find((j) => j.name === editing?.job);
+  // While a change is on its way to a machine, look again every few seconds, for a few minutes, so "waiting" turns into "applied" without a reload.
+  const waiting = machines.some((m) => m.jobs.some((j) => changeState(j, savedFor(m.computer, j.name))?.tone === 'waiting'));
+  const looks = useRef(0);
+  useEffect(() => {
+    if (!waiting || !onChanged) return;
+    const t = setInterval(() => {
+      if (looks.current++ < 40) onChanged();
+    }, 5_000);
+    return () => clearInterval(t);
+  }, [waiting, onChanged]);
   return (
     <section className="section" aria-labelledby="machines-h">
       <h2 id="machines-h">Runner machines</h2>
@@ -186,7 +205,7 @@ export function RunnerMachines({ machines }: { machines: RunnerMachine[] }) {
             <th scope="col">Status</th>
             <th scope="col">Sign-in to Claude</th>
             <th scope="col">end2end's record</th>
-            <th scope="col">Scheduled jobs</th>
+            <th scope="col">Jobs</th>
           </tr>
         </thead>
         <tbody>
@@ -215,7 +234,7 @@ export function RunnerMachines({ machines }: { machines: RunnerMachine[] }) {
                 </td>
                 <td>
                   {m.jobs.length === 0 ? (
-                    <span className="muted">Nothing scheduled</span>
+                    <span className="muted">No jobs on this machine</span>
                   ) : (
                     <ul className="plain-list">
                       {m.jobs.map((j) => {
@@ -228,6 +247,24 @@ export function RunnerMachines({ machines }: { machines: RunnerMachine[] }) {
                               {j.running ? 'Running now' : j.next_run_at ? `${overdue ? 'Overdue since' : 'Next run'} ${formatWhen(j.next_run_at)}` : 'No next run'}
                             </span>
                             {j.last_status ? <span className={`sub ${j.last_status === 'succeeded' ? '' : 'fail'}`}>Last run {j.last_status === 'succeeded' ? 'succeeded' : 'failed'}{j.last_run_at ? `, ${formatWhen(j.last_run_at)}` : ''}</span> : null}
+                            {(() => {
+                              const st = changeState(j, savedFor(m.computer, j.name));
+                              return st ? (
+                                <>
+                                  <span className={`sub ${st.tone}`}>{st.text}</span>
+                                  {st.refused.map((r) => (
+                                    <span key={r} className="sub fail">
+                                      {r}
+                                    </span>
+                                  ))}
+                                </>
+                              ) : null;
+                            })()}
+                            {canEdit && j.settings ? (
+                              <button type="button" className="button secondary small job-change" onClick={() => (setEditing({ machine: m.id, job: j.name }), setNote(''))} aria-label={`Change ${j.name}`}>
+                                Change
+                              </button>
+                            ) : null}
                           </li>
                         );
                       })}
@@ -239,6 +276,27 @@ export function RunnerMachines({ machines }: { machines: RunnerMachine[] }) {
           })}
         </tbody>
       </table>
+      {note ? (
+        <p className="form-ok narrow" role="status">
+          {note}
+        </p>
+      ) : null}
+      {open && openJob ? (
+        <JobSettingsForm
+          key={`${open.id}:${openJob.name}`}
+          machine={open}
+          job={openJob}
+          saved={savedFor(open.computer, openJob.name)}
+          onDone={(changed) => {
+            setEditing(null);
+            if (changed) {
+              setNote(`Saved. ${open.computer} picks it up within a minute.`);
+              setRefresh((n) => n + 1);
+              onChanged?.();
+            }
+          }}
+        />
+      ) : null}
     </section>
   );
 }
@@ -250,6 +308,7 @@ export function Runs() {
     const t = setInterval(() => setBeat((n) => n + 1), 30_000);
     return () => clearInterval(t);
   }, []);
+  const lookAgain = useCallback(() => setBeat((n) => n + 1), []);
   const runs = useJson<{ runs: JobRun[] }>(`/api/runs?r=${beat}`);
   const machines = useJson<{ runners: RunnerMachine[] }>(`/api/runners?r=${beat}`);
   const checks = useJson<{ checks: JobCheck[] }>(`/api/checks?r=${beat}`);
@@ -263,7 +322,7 @@ export function Runs() {
         A run happens on your own machines. end2end is sent this summary and nothing else: names, row counts and timings. The data itself never leaves
         your machines for end2end.
       </p>
-      {machines.state === 'ready' && machines.data.runners.length > 0 ? <RunnerMachines machines={machines.data.runners} /> : null}
+      {machines.state === 'ready' && machines.data.runners.length > 0 ? <RunnerMachines machines={machines.data.runners} onChanged={lookAgain} /> : null}
       {checks.state === 'ready' && checks.data.checks.length > 0 ? <JobHealth checks={checks.data.checks} /> : null}
       {runs.state === 'loading' ? (
         <p className="state">Loading…</p>

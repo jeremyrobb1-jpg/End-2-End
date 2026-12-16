@@ -66,8 +66,8 @@ export function Privacy() {
           folder paths stay on your machine.
         </li>
         <li>
-          <strong>Runner check-ins.</strong> For each machine running the unattended runner: its name, the runner version, the names and schedules
-          of its jobs, and whether our activity record still matches the seal that machine keeps.
+          <strong>Runner check-ins.</strong> For each machine running the unattended runner: its name, the runner version, the names, schedules and
+          settings of its jobs, and whether our activity record still matches the seal that machine keeps.
         </li>
         <li>
           <strong>Connections to AI vendors.</strong> If an admin enters an API key for Claude or ChatGPT, it is stored encrypted and never shown
@@ -85,7 +85,8 @@ export function Privacy() {
         <li>The passwords your runner uses to reach your databases. They stay on your machine.</li>
         <li>
           The messages your runner sends to your people. They go from your machine through your own Teams and your own mail server. We are told that
-          a message went out and to how many people, not to whom and not what it said.
+          a message went out and to how many people, not what it said. Recipients set in the job file on your machine are not known to us. Recipients
+          chosen on the website are members of your organization, whose addresses we already hold for sign-in.
         </li>
         <li>An API key for scheduled runs. Your machine signs in to the AI vendor through your own identity provider.</li>
         <li>What you type into Claude or ChatGPT. That stays between you and that vendor.</li>

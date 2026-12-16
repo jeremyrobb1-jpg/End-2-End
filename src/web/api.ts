@@ -342,7 +342,20 @@ export interface RunnerMachine {
   record_check: string | null;
   record_checked_at: string | null;
   record_seq: string | null;
-  jobs: { name: string; skill: string; schedule: string; next_run_at: string | null; last_run_at: string | null; last_status: 'succeeded' | 'failed' | null; running: boolean }[];
+  jobs: {
+    name: string; skill: string; schedule: string; next_run_at: string | null; last_run_at: string | null; last_status: 'succeeded' | 'failed' | null; running: boolean;
+    /** What the machine says the job is set to, and what it lets the website change. Older runners send none. */
+    settings?: {
+      schedule: { cadence: string; time: string; timezone: string; period: string; weekday?: number; day?: number } | null;
+      paused: boolean;
+      check: 'daily' | 'weekly' | 'monthly';
+      vendor: 'anthropic' | 'openai';
+      may: { schedule: boolean; recipients: 'message' | 'files' | false };
+      web_rev: number;
+      web_refused: string[];
+      tell: { via: 'machine' | 'website'; kind: 'teams' | 'email'; on: string[]; people?: number; attach: boolean }[];
+    };
+  }[];
 }
 
 export interface AuditEvent {

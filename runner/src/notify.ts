@@ -168,9 +168,9 @@ async function toEmail(c: Extract<Channel, { kind: 'email' }>, m: Message): Prom
 }
 
 /** Send one message through every channel of the job that wants this kind of news. Never throws. */
-export async function notify(job: Pick<Job, 'notify'>, m: Message): Promise<Sent[]> {
+export async function notify(job: Pick<Job, 'notify' | 'notify_web'>, m: Message): Promise<Sent[]> {
   const out: Sent[] = [];
-  for (const c of job.notify ?? []) {
+  for (const c of [...(job.notify ?? []), ...(job.notify_web ?? [])]) {
     if (!wants(c, m.event)) continue;
     out.push(c.kind === 'teams' ? await toTeams(c, m) : await toEmail(c, m).catch((err) => ({ kind: 'email' as const, ok: false, to: c.to.length, error: String((err as Error).message).slice(0, 200) })));
   }

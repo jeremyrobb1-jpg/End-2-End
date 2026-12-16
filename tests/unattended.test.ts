@@ -387,9 +387,14 @@ test('the machine checks in, and end2end shows it with its schedule and nothing 
   assert.equal(runners[0].keyless, 'ok');
   assert.equal(runners[0].signed_in_by, 'Cora Controller');
   assert.ok(runners[0].seconds_since_seen < 30);
-  assert.equal(runners[0].jobs.length, 1);
-  assert.equal(runners[0].jobs[0].name, 'ledger');
-  assert.equal(runners[0].jobs[0].schedule, 'Day 5 of each month at 06:00 (America/Chicago), for the month before');
+  // Every job on the machine is listed, so one with no schedule can be given one from the website.
+  const ledger = runners[0].jobs.find((j: { name: string }) => j.name === 'ledger');
+  assert.equal(ledger.schedule, 'Day 5 of each month at 06:00 (America/Chicago), for the month before');
+  assert.ok(ledger.next_run_at);
+  for (const j of runners[0].jobs.filter((x: { name: string }) => x.name !== 'ledger')) {
+    assert.equal(j.schedule, 'No schedule: runs only when asked');
+    assert.equal(j.next_run_at, null);
+  }
   assert.ok(!JSON.stringify(runners).includes(db.hostname + ':'), 'no connection details');
   assert.ok(!JSON.stringify(runners).includes('erp.gl'), 'no query text');
   await scheduler.checkIn();

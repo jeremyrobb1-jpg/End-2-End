@@ -138,9 +138,22 @@ When a job finishes, fails, or the health check changes its mind about a job, th
 - **What end2end gets.** `notified` on the run or the check: the road, whether it worked, how many people, how many files. No addresses, no message text, no reason a message failed (migration 016).
 - **A message that cannot be sent never stops a job.** It shows on the Runs page as not sent; the reason is in the run's result on the machine.
 - `node end2end-runner-service.mjs notify-test <job>` sends a test to every channel.
-- **Limits.** Tested against a stand-in Teams channel and a stand-in mail server, not real Teams or Microsoft 365 mail. Mail is SMTP only; sending through Microsoft Graph with the machine's managed identity, which would need no mail password, is not built. Recipients are typed into the job file and are not tied to end2end groups.
+- **Limits.** Tested against a stand-in Teams channel and a stand-in mail server, not real Teams or Microsoft 365 mail. Mail is SMTP only; sending through Microsoft Graph with the machine's managed identity, which would need no mail password, is not built. Recipients in the job file are typed in; members and groups can be chosen on the website instead.
 
 Tests: `tests/notify.test.ts`.
+
+## Changing a job from the website
+
+A job is a file on the runner machine. An admin or maintainer can change parts of it on the Runs page, and the machine applies the change at its next check-in (`src/server/jobsettings.ts`, `runner/src/websettings.ts`, migration 017).
+
+- **What can be changed.** When it runs (daily, weekly, monthly, time, time zone, which month a run is for), pause and resume, how often the health check looks, and which members and groups are told by email.
+- **How it travels.** The website stores the change with a revision number. The machine asks `GET /runner/job-settings` each minute, applies a newer revision to its job file, and reports the revision it holds in its check-in. The Runs page shows "waiting for the machine", "applied", or what the machine refused.
+- **The machine has the last word.** The job file may say `"website": { "schedule": false }` to lock the schedule, and `"recipients": false`, `"message"` (the default) or `"files"`. People chosen on the website get the message without the finished files unless the file says `"files"`. Refusals are shown on the Runs page in the machine's own words.
+- **Recipients.** Stored at end2end as member and group ids. The machine is handed the email addresses end2end already holds for those members. A group that gains or loses a member, or a member who is removed, changes who is told with no new save. Recipients in the job file itself stay on the machine and are not shown.
+- **On the record.** `job.settings_changed`, with the schedule and the names in words.
+- **Limits.** A job's skill, sources, output folder and Teams channels can only be changed on the machine. A new job cannot be created from the website. The time zone is typed, not picked from a list.
+
+Tests: `tests/jobsettings.test.ts`.
 
 ## The health check
 

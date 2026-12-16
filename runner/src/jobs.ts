@@ -24,6 +24,12 @@ export interface Job {
   vendor?: Vendor;
   /** Who is told when the job finishes, fails or is flagged: Teams channels and email addresses. Sent from this machine. */
   notify?: Channel[];
+  /** Members chosen on the end2end website to be told by email. Managed by the website, kept apart from the list above. */
+  notify_web?: Channel[];
+  /** Set from the website: the schedule is kept but the job does not start by itself. */
+  paused?: boolean;
+  /** What the website may change for this job. The schedule, and who gets the message (not the files), unless said otherwise here. */
+  website?: { schedule?: boolean; recipients?: 'message' | 'files' | false };
   /** How often the health check looks at this job between runs. Weekly when not given. */
   check?: 'daily' | 'weekly' | 'monthly';
   updated_at: string;
@@ -83,7 +89,21 @@ export function saveJob(input: Record<string, unknown>): Job {
   if (input.notify !== undefined && input.notify !== null && !Array.isArray(input.notify)) throw new Refused('"notify" is a list of Teams channels and email recipients.');
   const tell = (Array.isArray(input.notify) ? input.notify : []).map(validateChannel);
   if (tell.length > 6) throw new Refused('A job can tell at most 6 channels.');
-  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), ...(vendor === 'openai' ? { vendor } : {}), ...(check ? { check } : {}), ...(tell.length ? { notify: tell } : {}), updated_at: new Date().toISOString() };
+  let website: Job['website'];
+  if (input.website !== undefined && input.website !== null) {
+    const w = input.website as Record<string, unknown>;
+    if (typeof w !== 'object' || (w.schedule !== undefined && typeof w.schedule !== 'boolean') || (w.recipients !== undefined && w.recipients !== 'message' && w.recipients !== 'files' && w.recipients !== false)) {
+      throw new Refused('"website" says what the end2end website may change: schedule true or false, and recipients "message", "files" or false.');
+    }
+    website = { ...(w.schedule !== undefined ? { schedule: w.schedule as boolean } : {}), ...(w.recipients !== undefined ? { recipients: w.recipients as 'message' | 'files' | false } : {}) };
+  }
+  // What the website manages is carried over when the job file is saved again.
+  const before = readJson<Job>(jobFile(name));
+  const job: Job = {
+    name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), ...(vendor === 'openai' ? { vendor } : {}), ...(check ? { check } : {}),
+    ...(tell.length ? { notify: tell } : {}), ...(website ? { website } : {}), ...(before?.notify_web?.length && website?.recipients !== false ? { notify_web: before.notify_web } : {}), ...(before?.paused ? { paused: true } : {}),
+    updated_at: new Date().toISOString(),
+  };
   writeJson(jobFile(name), job);
   return job;
 }
@@ -255,7 +275,7 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
   // Tell the people the job names, from this machine. They get the detail; end2end gets only that a message went out.
   const definition = readJson<Job>(jobFile(job));
   const when = state.period ? ` for ${state.period}` : '';
-  const sent: Sent[] = definition?.notify?.length
+  const sent: Sent[] = definition?.notify?.length || definition?.notify_web?.length
     ? await notify(definition, status === 'succeeded'
         ? {
             event: 'success', title: `${job}: finished${when}`, files: delivered,
@@ -304,7 +324,7 @@ export async function reportFailedStart(jobName: string, period: string | null, 
     return false;
   }
   // A run that never started is news too.
-  const sent = job.notify?.length
+  const sent = job.notify?.length || job.notify_web?.length
     ? await notify(job, { event: 'failure', title: `${job.name}: failed${period ? ` for ${period}` : ''}`, files: [], facts: [['Result', 'Failed before it started'], ['Reason', reason.slice(0, 500)], machine()], lines: ['No data was read and nothing was delivered.'] })
     : [];
   const report = {

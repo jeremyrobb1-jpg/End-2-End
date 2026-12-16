@@ -76,6 +76,8 @@ export async function checkJob(jobName: string, trigger: CheckResult['trigger'] 
   mkdirSync(tmp, { recursive: true });
   try {
     for (const s of job.sources) {
+      // A job with no schedule and no good run yet has no month to read for: nothing to say about a source that needs one.
+      if (!base && !period && JSON.stringify(s).includes('{{period')) continue;
       try {
         const now = await runSource(s, period, tmp);
         const was = base?.sources.find((b) => b.name === s.name);
@@ -134,7 +136,7 @@ export async function checkJob(jobName: string, trigger: CheckResult['trigger'] 
   const flags = findings.filter((f) => f.level === 'flag');
   const flagsBefore = (before?.findings ?? []).filter((f) => f.level === 'flag').map((f) => f.text);
   const news = result.status === 'flagged' ? before?.status !== 'flagged' || flags.some((f) => !flagsBefore.includes(f.text)) : before?.status === 'flagged';
-  const sent = news && job.notify?.length
+  const sent = news && (job.notify?.length || job.notify_web?.length)
     ? await notify(job, result.status === 'flagged'
         ? {
             event: 'flag', title: `${job.name}: the health check found ${flags.length} ${flags.length === 1 ? 'thing' : 'things'} to look at`, files: [],

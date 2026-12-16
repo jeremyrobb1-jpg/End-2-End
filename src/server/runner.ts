@@ -12,6 +12,7 @@ import { type Db, audit, withTenant } from './db.js';
 import { InputError } from './skills.js';
 import { canRun, recordRefusal, refusal } from './access.js';
 import { cleanFindings, cleanNotified, reportCheck } from './health.js';
+import { settingsForRunner } from './jobsettings.js';
 import { witnessSeal } from './record.js';
 import { getFederation, heartbeat, isKeylessVendor } from './unattended.js';
 
@@ -221,6 +222,12 @@ export function runnerRoutes(bearer: express.RequestHandler): express.Router {
   router.post('/checks', express.json({ limit: '64kb' }), safely(async (req, res) => {
     const ctx = who(req);
     res.status(201).json(await withTenant(ctx.userId, ctx.orgId, (db) => reportCheck(db, ctx, (req.body ?? {}) as Record<string, unknown>)));
+  }));
+
+  // Changes made on the website for this machine's jobs.
+  router.get('/job-settings', safely(async (req, res) => {
+    const ctx = who(req);
+    res.json({ settings: await withTenant(ctx.userId, ctx.orgId, (db) => settingsForRunner(db, ctx.computer)) });
   }));
 
   router.post('/heartbeat', express.json({ limit: '64kb' }), safely(async (req, res) => {

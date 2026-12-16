@@ -30,6 +30,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'version.rollback_proposed': 'Rollback proposed',
   'assistant.connected': 'Assistant connected',
   'assistant.disconnected': 'Assistant disconnected',
+  'job.settings_changed': 'A job was changed from the website',
   'job.check_flagged': 'Health check flagged a job',
   'job.check_cleared': 'Health check: the job is healthy again',
   'record.sealed': 'Seal of the record taken',
