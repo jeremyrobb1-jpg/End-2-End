@@ -195,6 +195,7 @@ export async function removeMember(session: Session, memberId: string, transferT
     }
     const moved = await db.query('update skills set owner_user_id = $2, updated_at = now() where owner_user_id = $1', [memberId, transferTo]);
     await db.query('delete from team_memberships where user_id = $1', [memberId]);
+    await db.query('delete from skill_run_grants where user_id = $1', [memberId]);
     await db.query('delete from memberships where user_id = $1', [memberId]);
     await audit(db, {
       orgId: session.orgId,

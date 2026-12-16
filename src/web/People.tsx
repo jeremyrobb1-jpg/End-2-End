@@ -1,12 +1,13 @@
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type Attention, type Me, type Member, RUN_LABEL, type Review, type Team, VENDOR_LABEL, deleteJson, formatWhen, patchJson, postJson, useJson } from './api';
+import { WhoCanRun } from './Access';
 
 const ROLES = [
   { value: 'admin', label: 'Admin', can: 'Everything, including people and settings' },
-  { value: 'maintainer', label: 'Maintainer', can: 'Import, review and publish, edit skill settings' },
+  { value: 'maintainer', label: 'Maintainer', can: 'Import, review and publish, edit skill settings, set who can run a skill' },
   { value: 'contributor', label: 'Contributor', can: 'Import and propose changes' },
-  { value: 'viewer', label: 'Viewer', can: 'Read and export' },
+  { value: 'viewer', label: 'Viewer', can: 'Read, and use the skills they are allowed to run' },
 ];
 const roleLabel = (r: string) => ROLES.find((x) => x.value === r)?.label ?? r;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -72,7 +73,7 @@ function AddMember({ teams, onAdded }: { teams: Team[]; onAdded: () => void }) {
       </div>
       {teams.length > 0 ? (
         <fieldset className="field checks">
-          <legend>Teams</legend>
+          <legend>Groups</legend>
           {teams.map((t) => (
             <label key={t.id} className="check small">
               <input type="checkbox" name="team" value={t.id} />
@@ -158,7 +159,7 @@ function TeamRow({ team, members, isAdmin, act }: { team: Team; members: Member[
                   Change members
                 </button>
                 <button type="button" className="link danger" onClick={() => void act(() => deleteJson(`/api/teams/${team.id}`))}>
-                  Delete team
+                  Delete group
                 </button>
               </>
             )}
@@ -178,9 +179,15 @@ export function People({ me }: { me: Me }) {
   const [removing, setRemoving] = useState<string | null>(null);
   const [transferTo, setTransferTo] = useState('');
   const [error, setError] = useState('');
+  const [find, setFind] = useState('');
   const isAdmin = me.role === 'admin';
   const memberList = members.state === 'ready' ? members.data.members : [];
   const teamList = teams.state === 'ready' ? teams.data.teams : [];
+  const findWords = find.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shownMembers = memberList.filter((m) => {
+    const hay = `${m.display_name} ${m.email} ${roleLabel(m.role)} ${teamList.filter((t) => m.team_ids.includes(t.id)).map((t) => t.name).join(' ')}`.toLowerCase();
+    return findWords.every((w) => hay.includes(w));
+  });
 
   async function act(run: () => Promise<void>) {
     setError('');
@@ -222,19 +229,28 @@ export function People({ me }: { me: Me }) {
             Could not load members. {members.message}
           </p>
         ) : (
-          <table className="table">
+          <>
+          <div className="toolbar" role="search">
+            <label htmlFor="people-find">Find a person</label>
+            <input id="people-find" type="search" value={find} onChange={(e) => setFind(e.currentTarget.value)} placeholder="Name, email, role or group" autoComplete="off" />
+            <span className="count" aria-live="polite">
+              {findWords.length ? `${shownMembers.length} of ${memberList.length}` : memberList.length === 1 ? '1 person' : `${memberList.length} people`}
+            </span>
+          </div>
+          {shownMembers.length === 0 ? <p className="hint center">Nobody matches that.</p> : null}
+          <table className="table" hidden={shownMembers.length === 0}>
             <thead>
               <tr>
                 <th scope="col">Name</th>
                 <th scope="col">Email</th>
                 <th scope="col">Role</th>
-                <th scope="col">Teams</th>
+                <th scope="col">Groups</th>
                 <th scope="col">Owns</th>
                 {isAdmin ? <th scope="col">Actions</th> : null}
               </tr>
             </thead>
             <tbody>
-              {memberList.map((m) => (
+              {shownMembers.map((m) => (
                 <tr key={m.id}>
                   <td>
                     {m.display_name}
@@ -333,17 +349,19 @@ export function People({ me }: { me: Me }) {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </section>
 
       <section className="section" aria-labelledby="teams-h">
-        <h2 id="teams-h">Teams</h2>
+        <h2 id="teams-h">Groups</h2>
+        <p className="section-lead">A group is a set of people. Give a group permission to run a skill, and everyone in it has it; take someone out, and they lose it.</p>
         {isAdmin ? (
           <form className="toolbar" onSubmit={(e) => void createTeam(e)}>
-            <label htmlFor="team-name">New team</label>
+            <label htmlFor="team-name">New group</label>
             <input id="team-name" name="name" type="text" autoComplete="off" required />
             <button type="submit" className="button secondary">
-              Create team
+              Create group
             </button>
           </form>
         ) : null}
@@ -351,14 +369,14 @@ export function People({ me }: { me: Me }) {
           <p className="state">Loading…</p>
         ) : teamList.length === 0 ? (
           <div className="empty">
-            <h2>No teams yet</h2>
-            <p>Teams group people and skills, so a new member can be given the right set on their first day.</p>
+            <h2>No groups yet</h2>
+            <p>Make a group, such as Finance, then choose on each skill which groups can run it. A new member put in the group gets the right skills on their first day.</p>
           </div>
         ) : (
           <table className="table">
             <thead>
               <tr>
-                <th scope="col">Team</th>
+                <th scope="col">Group</th>
                 <th scope="col">Members</th>
                 <th scope="col">Skills</th>
                 {isAdmin ? <th scope="col">Actions</th> : null}
@@ -371,6 +389,12 @@ export function People({ me }: { me: Me }) {
             </tbody>
           </table>
         )}
+      </section>
+
+      <section className="section" aria-labelledby="who-h">
+        <h2 id="who-h">Who can run what</h2>
+        <p className="section-lead">Every skill against every group. Open a skill to change who can run it.</p>
+        <WhoCanRun />
       </section>
 
       {isAdmin ? (
@@ -410,6 +434,7 @@ export function People({ me }: { me: Me }) {
 
       <section className="section" aria-labelledby="roles-h">
         <h2 id="roles-h">What each role can do</h2>
+        <p className="section-lead">A role decides who can change things. It does not decide who can run a skill: that is set on each skill, under Access, and applies to every role.</p>
         <table className="table">
           <thead>
             <tr>

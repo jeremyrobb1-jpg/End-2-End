@@ -52,6 +52,7 @@ import {
 } from './evals.js';
 import { activityCsv, listActivity, readFilter, reviewTrailCsv } from './reports.js';
 import { inBackground } from './background.js';
+import { accessOverview, canRead, canRun, getAccess, recordRefusal, refusal, requireRun, setAccess } from './access.js';
 import { checkSeal, evidencePack, makeSeal, recordStatus, witnesses } from './record.js';
 import { listRuns } from './runner.js';
 import { forgetRunner, getFederation, listRunners, removeFederation, saveFederation } from './unattended.js';
@@ -454,6 +455,9 @@ export function createApp() {
         ...d,
         connections: await connectionsForSkill(db, id),
         deployments: await deploymentsForSkill(db, id),
+        access: await getAccess(db, id),
+        canRun: await canRun(db, id, userId),
+        canRead: await canRead(db, role, id, userId),
         canEdit: role === 'admin' || role === 'maintainer',
         canPropose: role !== 'viewer',
         canReview: role === 'admin' || role === 'maintainer',
@@ -470,7 +474,14 @@ export function createApp() {
     const version = versionFrom(c.req.query('version'));
     const path = c.req.query('path');
     if (!UUID.test(id) || typeof version !== 'number' || !path) return c.json({ error: 'not found' }, 404);
-    const file = await withTenant(userId, orgId, (db) => getFile(db, id, version, path));
+    const file = await withTenant(userId, orgId, async (db, role) => {
+      if (await canRead(db, role, id, userId)) return getFile(db, id, version, path);
+      const name = (await db.query<{ name: string }>('select name from skills where id = $1', [id])).rows[0]?.name;
+      if (!name) return null;
+      await recordRefusal(db, { orgId, userId }, 'web', { id, name }, 'the web app');
+      return { refused: await refusal(db, id, name) };
+    });
+    if (file && 'refused' in file) return c.json({ error: file.refused }, 403);
     return file ? c.json(file) : c.json({ error: 'not found' }, 404);
   });
 
@@ -492,6 +503,22 @@ export function createApp() {
     if (outcome === 'forbidden') return c.json({ error: 'Only admins and maintainers can change a skill.' }, 403);
     if (outcome === 'missing') return c.json({ error: 'not found' }, 404);
     return c.json({ ok: true });
+  });
+
+  // Who can run this skill: everyone, or chosen groups and people.
+  app.put('/api/skills/:id/access', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const id = c.req.param('id');
+    if (!UUID.test(id)) return c.json({ error: 'not found' }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const found = await withTenant(userId, orgId, (db, role) => setAccess(db, { orgId, userId }, role, id, { mode: body.mode, teamIds: body.teamIds, userIds: body.userIds }));
+    return found ? c.json({ ok: true }) : c.json({ error: 'not found' }, 404);
+  });
+
+  // Every skill against every group and person, for the "who can run what" view.
+  app.get('/api/access', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json(await withTenant(userId, orgId, async (db, role) => ({ ...(await accessOverview(db)), canEdit: role === 'admin' || role === 'maintainer' })));
   });
 
   app.put('/api/skills/:id/connections', async (c) => {
@@ -642,6 +669,7 @@ export function createApp() {
       return null;
     });
     if (problem) return c.json({ error: problem }, 403);
+    await requireRun({ userId, orgId }, [id], 'a test');
     const runs = await startRuns(orgId, userId, id, vendor, model, 'manual', { version });
     return runs ? c.json({ runs }, 202) : c.json({ error: 'not found' }, 404);
   });
@@ -673,7 +701,14 @@ export function createApp() {
     const from = Number(c.req.query('from') ?? '0');
     const to = Number(c.req.query('to'));
     if (!UUID.test(id) || !Number.isInteger(from) || from < 0 || !Number.isInteger(to) || to < 1) return c.json({ error: 'not found' }, 404);
-    const diff = await withTenant(userId, orgId, (db) => diffVersions(db, id, from, to));
+    const diff = await withTenant(userId, orgId, async (db, role) => {
+      if (await canRead(db, role, id, userId)) return diffVersions(db, id, from, to);
+      const name = (await db.query<{ name: string }>('select name from skills where id = $1', [id])).rows[0]?.name;
+      if (!name) return null;
+      await recordRefusal(db, { orgId, userId }, 'web', { id, name }, 'the web app');
+      return { refused: await refusal(db, id, name) };
+    });
+    if (diff && 'refused' in diff) return c.json({ error: diff.refused }, 403);
     return diff ? c.json(diff) : c.json({ error: 'not found' }, 404);
   });
 

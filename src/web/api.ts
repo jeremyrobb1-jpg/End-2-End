@@ -25,6 +25,18 @@ export interface Skill {
   published_version: number | null;
   pending: number;
   warnings: number;
+  run_access: 'everyone' | 'restricted';
+  can_run: boolean;
+  run_teams: string[];
+  run_people: number;
+}
+
+export interface SkillAccess {
+  run_access: 'everyone' | 'restricted';
+  teams: { id: string; name: string; members: number }[];
+  people: { id: string; name: string; email: string }[];
+  allowed: number;
+  members: number;
 }
 
 export interface Review {
@@ -92,6 +104,9 @@ export interface SkillDetail {
   findings: Finding[];
   connections: CatalogConnection[];
   deployments: Deployment[];
+  access: SkillAccess;
+  canRun: boolean;
+  canRead: boolean;
   canEdit: boolean;
   canPropose: boolean;
   canReview: boolean;

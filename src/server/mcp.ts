@@ -25,6 +25,7 @@ async function guarded(run: () => Promise<CallToolResult>): Promise<CallToolResu
 
 const skillName = z.string().describe('The skill name, for example "month-end-close".');
 const versionArg = z.number().int().positive().optional().describe('A version number. Leave out for the published version.');
+import { canRead, canRun, recordRefusal, refusal } from './access.js';
 
 export function buildMcpServer(auth: AuthInfo, publicUrl: string): McpServer {
   const userId = String(auth.extra?.userId);
@@ -44,7 +45,7 @@ export function buildMcpServer(auth: AuthInfo, publicUrl: string): McpServer {
     'list_skills',
     {
       title: 'List skills',
-      description: 'List the skills in the library with their description, status, tags, owner and published version. Optionally filter.',
+      description: 'List the skills in the library with their description, status, tags, owner, published version, and whether this person is allowed to run each one. Optionally filter.',
       inputSchema: {
         query: z.string().optional().describe('Words to look for in the name, description, tags or owner.'),
         status: z.enum(['active', 'draft', 'deprecated']).optional(),
@@ -70,6 +71,8 @@ export function buildMcpServer(auth: AuthInfo, publicUrl: string): McpServer {
             owner: s.owner,
             published_version: s.published_version,
             versions_awaiting_review: s.pending,
+            you_can_run: s.can_run,
+            limited_to: s.run_access === 'restricted' ? [...s.run_teams.map((t: string) => `${t} (group)`), ...(s.run_people ? [`${s.run_people} named ${s.run_people === 1 ? 'person' : 'people'}`] : [])] : null,
           }));
         return json({ skills });
       }),
@@ -89,6 +92,10 @@ export function buildMcpServer(auth: AuthInfo, publicUrl: string): McpServer {
           const id = await skillIdByName(db, name);
           const detail = id ? await getSkill(db, id, version) : null;
           if (!id || !detail) return failed(`There is no skill named ${name}${version ? ` with a version ${version}` : ''}.`);
+          if (!(await canRun(db, id, userId))) {
+            await recordRefusal(db, ctx, 'mcp', { id, name }, ctx.via);
+            return failed(await refusal(db, id, name));
+          }
           const skillMd = await getFile(db, id, detail.shownVersion, 'SKILL.md');
           await recordRead(db, ctx, id, name, detail.shownVersion);
           return json({
@@ -122,6 +129,10 @@ export function buildMcpServer(auth: AuthInfo, publicUrl: string): McpServer {
           const id = await skillIdByName(db, name);
           const detail = id ? await getSkill(db, id, version) : null;
           if (!id || !detail) return failed(`There is no skill named ${name}${version ? ` with a version ${version}` : ''}.`);
+          if (!(await canRun(db, id, userId))) {
+            await recordRefusal(db, ctx, 'mcp', { id, name }, ctx.via);
+            return failed(await refusal(db, id, name));
+          }
           const file = await getFile(db, id, detail.shownVersion, path);
           if (!file) return failed(`There is no file at ${path} in version ${detail.shownVersion} of ${name}.`);
           await recordRead(db, ctx, id, name, detail.shownVersion, path);
@@ -186,6 +197,14 @@ export function buildMcpServer(auth: AuthInfo, publicUrl: string): McpServer {
     },
     ({ name, message, files, delete_paths }) =>
       guarded(async () => {
+        // Changing a skill starts from its current files, so it needs the same permission as reading them.
+        const blocked = await withTenant(userId, orgId, async (db, role) => {
+          const id = await skillIdByName(db, name);
+          if (!id || (await canRead(db, role, id, userId))) return null;
+          await recordRefusal(db, ctx, 'mcp', { id, name }, ctx.via);
+          return refusal(db, id, name);
+        });
+        if (blocked) return failed(blocked);
         const result = await withTenant(userId, orgId, (db, role) => proposeEdit(db, ctx, role, name, { files, deletePaths: delete_paths, message }));
         if (result.version === null) {
           return json({ stored: false, reason: 'These files are identical to the current version, so nothing was stored.' });

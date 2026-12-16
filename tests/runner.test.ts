@@ -175,7 +175,7 @@ test('a job refuses passwords, anything but one read-only query, and sources tha
   assert.throws(() => job({}, { query: 'select * into erp.copy from erp.gl' }), /"into" is not allowed/);
   assert.throws(() => job({ sources: [{ name: 'model', kind: 'powerbi' }] }), /Power BI semantic models are not supported/);
   assert.throws(() => job({ output_folder: 'reports' }), /full path/);
-  assert.throws(() => job({ skill: 'not-a-skill' }), /no synced skill/);
+  assert.throws(() => job({ skill: 'not-a-skill' }), /There is no skill named "not-a-skill" on this computer/);
   assert.throws(() => job({ name: 'Bad Name' }), /lowercase/);
   assert.throws(() => job({ sources: [pgSource(), pgSource()] }), /its own name/);
   // Words inside a quoted value are not commands.

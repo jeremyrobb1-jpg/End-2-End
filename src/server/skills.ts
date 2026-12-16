@@ -542,6 +542,9 @@ export async function listSkills(db: Db) {
   const r = await db.query(
     `select s.id, s.name, s.description, s.status, s.tags, s.updated_at, s.published_version,
             u.display_name as owner, s.team_id, t.name as team,
+            s.run_access, app.can_run(s.id, app.user_id()) as can_run,
+            coalesce((select array_agg(gt.name order by gt.name) from skill_run_grants g join teams gt on gt.id = g.team_id where g.skill_id = s.id), '{}') as run_teams,
+            (select count(*)::int from skill_run_grants g where g.skill_id = s.id and g.user_id is not null) as run_people,
             (select count(*)::int from versions p where p.skill_id = s.id and p.status = 'pending') as pending,
             (select count(*)::int from version_findings f join versions pv on pv.id = f.version_id
               where pv.skill_id = s.id and pv.number = s.published_version) as warnings
@@ -574,7 +577,7 @@ export async function getSkill(db: Db, skillId: string, versionNumber?: number) 
   const skill = (
     await db.query(
       `select s.id, s.name, s.description, s.status, s.tags, s.created_at, s.updated_at, s.published_version,
-              s.owner_user_id, u.display_name as owner, s.team_id, t.name as team
+              s.owner_user_id, u.display_name as owner, s.team_id, t.name as team, s.run_access
          from skills s
          left join users u on u.id = s.owner_user_id
          left join teams t on t.id = s.team_id

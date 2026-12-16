@@ -10,6 +10,7 @@ import express from 'express';
 import { writeArchive } from './archive.js';
 import { type Db, audit, withTenant } from './db.js';
 import { InputError } from './skills.js';
+import { canRun, recordRefusal, refusal } from './access.js';
 import { witnessSeal } from './record.js';
 import { getFederation, heartbeat } from './unattended.js';
 
@@ -28,9 +29,11 @@ async function publishedFiles(db: Db, skillId: string, version: number) {
 }
 
 /** Published skills with a fingerprint of each one's exact files, so a runner can tell what it holds is what was approved. */
-export async function runnerSkills(db: Db) {
+export async function runnerSkills(db: Db, userId: string) {
+  // Only what this person is allowed to run. A skill they lose access to drops off this list, and the runner deletes its copy.
   const skills = await db.query<{ id: string; name: string; description: string; status: string; published_version: number }>(
-    `select id, name, description, status, published_version from skills where published_version is not null order by name`,
+    `select id, name, description, status, published_version from skills where published_version is not null and app.can_run(id, $1) order by name`,
+    [userId],
   );
   const out = [];
   for (const s of skills.rows) {
@@ -43,6 +46,10 @@ export async function runnerSkills(db: Db) {
 export async function runnerArchive(db: Db, ctx: { orgId: string; userId: string; via: string; computer: string }, name: string) {
   const skill = (await db.query<{ id: string; published_version: number | null }>('select id, published_version from skills where name = $1', [name])).rows[0];
   if (!skill?.published_version) return null;
+  if (!(await canRun(db, skill.id, ctx.userId))) {
+    await recordRefusal(db, ctx, 'runner', { id: skill.id, name }, ctx.computer ? `runner on ${ctx.computer}` : 'a runner');
+    return { refused: await refusal(db, skill.id, name) };
+  }
   const rows = await db.query<{ path: string; sha256: string; content: Buffer }>(
     `select f.path, f.sha256, b.content
        from versions v join version_files f on f.version_id = v.id
@@ -122,6 +129,10 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
     source: 'runner',
     detail: { job: jobName, skill: skillName, version, ...(period ? { period } : {}), ...(trigger === 'schedule' ? { started: 'on a schedule' } : {}), ...(matches ? {} : { warning: 'skill files did not match the approved version' }) },
   });
+  // A run that finished with a skill its person may not run means a copy was used after access was taken away. Say so.
+  if (skill && status === 'succeeded' && !(await canRun(db, skill.id, ctx.userId))) {
+    await audit(db, { orgId: ctx.orgId, actorUserId: ctx.userId, action: 'skill.ran_without_access', targetType: 'skill', targetId: skill.id, source: 'runner', detail: { job: jobName, skill: skillName, version } });
+  }
   return { id: row.rows[0]!.id, matches_published: matches };
 }
 
@@ -168,7 +179,7 @@ export function runnerRoutes(bearer: express.RequestHandler): express.Router {
 
   router.get('/skills', safely(async (req, res) => {
     const ctx = who(req);
-    res.json({ skills: await withTenant(ctx.userId, ctx.orgId, (db) => runnerSkills(db)) });
+    res.json({ skills: await withTenant(ctx.userId, ctx.orgId, (db) => runnerSkills(db, ctx.userId)) });
   }));
 
   router.get('/skills/:name/archive', safely(async (req, res) => {
@@ -176,6 +187,7 @@ export function runnerRoutes(bearer: express.RequestHandler): express.Router {
     const name = String(req.params.name);
     const found = /^[a-z0-9][a-z0-9-]{0,63}$/.test(name) ? await withTenant(ctx.userId, ctx.orgId, (db) => runnerArchive(db, ctx, name)) : null;
     if (!found) return void res.status(404).json({ error: 'There is no published skill with that name.' });
+    if ('refused' in found) return void res.status(403).json({ error: found.refused });
     res.set({ 'content-type': 'application/zip', 'x-skill-version': String(found.version), 'x-skill-fingerprint': found.fingerprint, 'cache-control': 'no-store' });
     res.send(Buffer.from(found.archive));
   }));

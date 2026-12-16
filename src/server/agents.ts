@@ -13,6 +13,7 @@ import type { Session } from './auth.js';
 import { inBackground } from './background.js';
 import { type Db, audit, withOrgJob, withSystem, withTenant } from './db.js';
 import { clientFor } from './deploy.js';
+import { recordRefusal, requireRun } from './access.js';
 import { InputError, RefusedError } from './skills.js';
 import { VENDOR_NAME, type Vendor, VendorError, isVendor } from './vendors.js';
 
@@ -163,6 +164,10 @@ async function settings(db: Db, input: Record<string, unknown>, current?: AgentR
     const found = await db.query('select id from skills where id = any($1::uuid[]) and published_version is not null', [ids]);
     if (found.rowCount !== new Set(ids).size) throw new InputError('An agent can only follow published skills.');
     out.skill_ids = [...new Set(ids as string[])];
+    // An agent must not become a way around the list: whoever adds a skill to it must be allowed to run that skill.
+    const added = (out.skill_ids as string[]).filter((i) => !(current?.skill_ids ?? []).includes(i));
+    const blocked = (await db.query<{ name: string }>('select name from skills where id = any($1::uuid[]) and not app.can_run(id, app.user_id()) order by name', [added])).rows;
+    if (blocked.length) throw new RefusedError(`You can only give an agent skills you are allowed to run yourself. Not allowed: ${blocked.map((b) => b.name).join(', ')}.`);
   }
   if (input.timezone !== undefined) out.timezone = timezone(input.timezone);
   if (input.standupHour !== undefined) {
@@ -228,10 +233,24 @@ function cadence(value: unknown): Cadence {
   return value as Cadence;
 }
 
+/** Giving an agent work is running its skills, so the person must be allowed to run each one. */
+async function mustRunSkillsOf(session: Session, by: { agentId: string } | { taskId: string }): Promise<void> {
+  const agent = await withTenant(session.userId, session.orgId, async (db) =>
+    (
+      await db.query<{ name: string; skill_ids: string[] }>(
+        'agentId' in by ? 'select name, skill_ids from agents where id = $1' : 'select a.name, a.skill_ids from agents a join agent_tasks t on t.agent_id = a.id where t.id = $1',
+        ['agentId' in by ? by.agentId : by.taskId],
+      )
+    ).rows[0],
+  );
+  if (agent) await requireRun(session, agent.skill_ids, `agent ${agent.name}`);
+}
+
 export async function addTask(session: Session, agentId: string, input: Record<string, unknown>): Promise<string | null> {
   const title = text(input.title, 'a title for the task', 120, true);
   const instructions = text(input.instructions, 'the instructions', 8000, false);
   const every = cadence(input.cadence);
+  await mustRunSkillsOf(session, { agentId });
   return withTenant(session.userId, session.orgId, async (db, role) => {
     if (!canManage(role)) throw new RefusedError('Only an admin or maintainer can give an agent tasks.');
     const agent = (await db.query<{ name: string }>('select name from agents where id = $1', [agentId])).rows[0];
@@ -341,16 +360,26 @@ const why = (err: unknown) => (err instanceof RefusedError || err instanceof Ven
 async function executeTask(orgId: string, taskId: string, actor: string | null): Promise<void> {
   const org = await orgName(orgId);
   const found = await withOrgJob(orgId, async (db) => {
-    const task = (await db.query<{ id: string; agent_id: string; title: string; instructions: string; cadence: Cadence; next_run_at: Date | null }>(
-      'select id, agent_id, title, instructions, cadence, next_run_at from agent_tasks where id = $1', [taskId],
+    const task = (await db.query<{ id: string; agent_id: string; title: string; instructions: string; cadence: Cadence; next_run_at: Date | null; created_by: string | null; setter: string | null }>(
+      `select t.id, t.agent_id, t.title, t.instructions, t.cadence, t.next_run_at, t.created_by, u.display_name as setter
+         from agent_tasks t left join users u on u.id = t.created_by where t.id = $1`, [taskId],
     )).rows[0];
-    return task ? { task, loaded: await load(db, task.agent_id, org) } : null;
+    if (!task) return null;
+    const loaded = await load(db, task.agent_id, org);
+    // A scheduled run stands on the permission of the person who set the task; a run started by hand, on that person's.
+    const blocked = loaded
+      ? (await db.query<{ id: string; name: string }>('select id, name from skills where id = any($1::uuid[]) and not app.can_run(id, $2) order by name', [loaded.agent.skill_ids, actor ?? task.created_by])).rows
+      : [];
+    return { task, loaded, blocked };
   });
   if (!found?.loaded) return;
-  const { task, loaded } = found;
+  const { task, loaded, blocked } = found;
   let body: string;
   let ok = true;
-  try {
+  if (blocked.length) {
+    ok = false;
+    body = `Not run. ${actor ? 'You are' : `${task.setter ?? 'The person who set this task'} is`} not allowed to run ${blocked.map((b) => b.name).join(', ')}, which ${loaded.agent.name} follows. An admin or maintainer can change who can run it.`;
+  } else try {
     const today = localParts(loaded.agent.timezone).keys.daily;
     body = await ask(orgId, loaded, `Today is ${today}.\n\nYour task: ${task.title}\n\n${task.instructions || 'No further instructions were given.'}\n\nDo the task now and give the finished result.`);
   } catch (err) {
@@ -359,6 +388,7 @@ async function executeTask(orgId: string, taskId: string, actor: string | null):
     if (!(err instanceof RefusedError) && !(err instanceof VendorError)) console.error('agent task failed', err);
   }
   await withOrgJob(orgId, async (db) => {
+    for (const b of blocked) await recordRefusal(db, { orgId, userId: actor ?? task.created_by }, actor ? 'web' : 'system', b, `agent ${loaded.agent.name}`);
     await db.query(`insert into agent_entries (org_id, agent_id, kind, task_id, task_title, body) values ($1, $2, $3, $4, $5, $6)`, [orgId, task.agent_id, ok ? 'work' : 'problem', task.id, task.title, body]);
     const next = nextRun(task.cadence, task.next_run_at ?? new Date());
     // A one-off task that failed is paused, not retried forever on the organization's bill.
@@ -392,6 +422,7 @@ async function sideBySide<T>(items: T[], work: (item: T) => Promise<void>): Prom
 }
 
 export async function runTaskNow(session: Session, taskId: string): Promise<boolean | null> {
+  await mustRunSkillsOf(session, { taskId });
   const claimed = await withTenant(session.userId, session.orgId, async (db, role) => {
     if (role === 'viewer') throw new RefusedError('Your role cannot run tasks.');
     if (!(await db.query('select 1 from agent_tasks where id = $1', [taskId])).rowCount) return null;
@@ -457,6 +488,7 @@ export async function standupNow(session: Session, agentId: string, period: unkn
 
 export async function chat(session: Session, agentId: string, input: unknown) {
   const said = text(input, 'a message', 4000, true);
+  await mustRunSkillsOf(session, { agentId });
   const org = await orgName(session.orgId);
   const found = await withTenant(session.userId, session.orgId, async (db, role) => {
     if (role === 'viewer') throw new RefusedError('Your role cannot talk to agents.');

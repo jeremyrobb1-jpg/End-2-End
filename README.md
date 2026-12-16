@@ -95,6 +95,19 @@ node end2end-runner-service.mjs serve           # stays running and follows the 
 - **What end2end hears.** The run summary (now with how it was started, the model, and token counts), and a check-in once a minute listing job names and next run times. When a source fails, end2end gets the source name and an error code; the folder path and the database's own message stay on the machine. When Claude gives up, its reason stays on the machine.
 - **What it does not do yet.** Sign-in was tested against stand-ins for Microsoft and Anthropic (`tests/fake-keyless.ts`), never the real services. Only Claude is supported for unattended runs. A failed run is not retried. There is no Windows service installer: start `serve` from Task Scheduler or systemd. Keyless sign-in from a machine outside Azure is undocumented by Anthropic and untested here.
 
+## Who can run each skill
+
+A skill is open to everyone in the organization (the default, and how every existing skill stays) or limited to chosen groups and people (migration 013: `skills.run_access`, `skill_run_grants`). Groups are the existing teams, shown as "Groups" on screen.
+
+- **One rule.** `app.can_run(skill, user)` in the database is the only definition. Roles do not enter into it: an admin or maintainer can change the list, and that change is recorded, but is not on the list by being an admin.
+- **Asked at every door** (`src/server/access.ts`): the connector (`get_skill`, `read_file`, `propose_change`), which is also what the live link uses; the runner's skill list and downloads, so a machine is offered only what its person may run and deletes a copy it is no longer allowed; agents (adding a skill to an agent, giving it work, talking to it, and each scheduled run, which stands on the permission of the person who set the task); tests; and file contents and diffs in the web app, which also stay open to the people who review (admins, maintainers, the owner).
+- **Deploys.** A limited skill cannot be deployed to a vendor, because the copy there is open to that whole workspace. The live link is the way to use it.
+- **On the record.** `skill.access_changed` holds the old and new list. `skill.run_refused` holds who, which skill, and through which door. A run reported by a runner for a skill its person may no longer run is recorded and flagged (`skill.ran_without_access`).
+- **Screens.** An Access tab on each skill with a type-to-find picker; a "Who can run it" column in the library; and on People, a search box and "Who can run what": every skill against every group, and one person's skills with the reason for each.
+- **Limits.** A runner that cannot reach end2end uses the copy it already holds, so a removal takes effect at its next sync. A copy deployed to a vendor before a skill was limited is outside this check; the Access tab says so. Groups are kept by hand until Microsoft sign-in can bring them in.
+
+Tests: `tests/access.test.ts`.
+
 ## The record as evidence
 
 The activity record was append-only by rule: no policy allows an update or a delete, and triggers reject both. That stops the application. It does not stop someone holding the database owner's password, which includes whoever operates end2end. Migration 012 makes the record tamper-evident instead of only rule-protected.

@@ -1,6 +1,7 @@
 import { brief } from './brief';
 import { type DragEvent, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { accessWords } from './Access';
 import { type Finding, type ImportOutcome, type Skill, STATUS_LABEL, formatBytes, formatWhen, importArchive, useJson } from './api';
 import { type Package, packagesFromDrop, packagesFromPicker } from './upload';
 
@@ -277,7 +278,7 @@ export function Library() {
               </select>
               {allTeams.length > 0 ? (
                 <>
-                  <label htmlFor="team-f">Team</label>
+                  <label htmlFor="team-f">Group</label>
                   <select id="team-f" value={team} onChange={(e) => setTeam(e.currentTarget.value)}>
                     <option value="">All</option>
                     {allTeams.map((t) => (
@@ -318,6 +319,7 @@ export function Library() {
                     <th scope="col">Skill</th>
                     <th scope="col">What it does</th>
                     <th scope="col">Owner</th>
+                    <th scope="col">Who can run it</th>
                     <th scope="col">Status</th>
                     <th scope="col">Published</th>
                     <th scope="col">Updated</th>
@@ -345,6 +347,12 @@ export function Library() {
                         {s.owner ?? <span className="muted">No owner</span>}
                         {s.team ? <span className="sub">{s.team}</span> : null}
                       </td>
+                      <td>
+                        <Link className="quiet-link" to={`/skills/${s.id}?tab=access`}>
+                          {accessWords(s.run_access, s.run_teams, s.run_people)}
+                        </Link>
+                        {s.can_run ? null : <span className="sub fail">Not you</span>}
+                      </td>
                       <td className={`nowrap status ${s.status}`}>{STATUS_LABEL[s.status] ?? s.status}</td>
                       <td className="nowrap">
                         {s.published_version ? `Version ${s.published_version}` : <span className="muted">Not yet</span>}
@@ -356,7 +364,7 @@ export function Library() {
                       </td>
                       <td className="muted nowrap">{formatWhen(s.updated_at)}</td>
                       <td>
-                        {s.published_version ? (
+                        {s.published_version && s.can_run ? (
                           <a href={`/api/skills/${s.id}/export?format=live`} download aria-label={`Download the live link for ${s.name}`} title="Install once in Claude or ChatGPT. It always runs the current approved version.">
                             Live link
                           </a>

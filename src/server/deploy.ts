@@ -197,6 +197,9 @@ export async function deploySkill(orgId: string, actor: string | null, skillId: 
   const published = await withOrgJob(orgId, (db) => loadPublished(db, skillId, vendor));
   if (published === null) return null;
   if (published === 'unpublished') throw new RefusedError('Nothing is published for this skill yet. Approve a version first.');
+  // A copy at the vendor is open to everyone in that workspace, where end2end cannot check who runs it.
+  const limited = await withOrgJob(orgId, async (db) => (await db.query<{ name: string }>(`select name from skills where id = $1 and run_access = 'restricted'`, [skillId])).rows[0]);
+  if (limited) throw new RefusedError(`${limited.name} is limited to chosen groups and people. A copy deployed to ${VENDOR_NAME[vendor]} would be open to everyone in that workspace. Use the live link instead: it checks each person.`);
 
   let vendorSkillId = published.existing?.vendor_skill_id;
   let vendorVersion: string;

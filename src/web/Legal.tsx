@@ -44,7 +44,7 @@ export function Privacy() {
       <h2>What we store</h2>
       <ul>
         <li>
-          <strong>Your account.</strong> Your name, email address, role and teams, and your organization's name. Your password is stored only as a
+          <strong>Your account.</strong> Your name, email address, role and groups, and your organization's name. Your password is stored only as a
           salted hash, which cannot be turned back into the password.
         </li>
         <li>

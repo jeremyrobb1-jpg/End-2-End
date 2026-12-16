@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import remarkGfm from 'remark-gfm';
+import { AccessPanel, notAllowedText } from './Access';
 import { Tests } from './Tests';
 import {
   type CatalogConnection,
@@ -23,7 +24,7 @@ import {
   useJson,
 } from './api';
 
-type Tab = 'instructions' | 'files' | 'changes' | 'versions' | 'tests' | 'settings';
+type Tab = 'instructions' | 'files' | 'changes' | 'versions' | 'tests' | 'access' | 'settings';
 type Version = SkillDetail['versions'][number];
 
 const FRONT_MATTER = /^﻿?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
@@ -602,9 +603,9 @@ function Settings({ detail, onSaved }: { detail: SkillDetail; onSaved: () => voi
         </select>
       </div>
       <div className="field">
-        <label htmlFor="s-team">Team</label>
+        <label htmlFor="s-team">Group</label>
         <select id="s-team" name="team" defaultValue={detail.skill.team_id ?? ''} key={teams.state}>
-          <option value="">No team</option>
+          <option value="">No group</option>
           {teams.state === 'ready' ? teams.data.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>) : null}
         </select>
       </div>
@@ -718,6 +719,7 @@ export function SkillPage() {
     { key: 'changes', label: pending.length > 0 ? `Changes (${pending.length} to review)` : 'Changes' },
     { key: 'versions', label: `Versions (${detail.versions.length})` },
     { key: 'tests', label: 'Tests' },
+    { key: 'access', label: 'Access' },
     ...(detail.canEdit ? [{ key: 'settings' as Tab, label: 'Settings' }] : []),
   ];
   const wantedTab = params.get('tab') as Tab | null;
@@ -754,8 +756,14 @@ export function SkillPage() {
             <dd>{s.owner ?? 'No owner'}</dd>
           </div>
           <div>
-            <dt>Team</dt>
-            <dd>{s.team ?? 'No team'}</dd>
+            <dt>Group</dt>
+            <dd>{s.team ?? 'No group'}</dd>
+          </div>
+          <div>
+            <dt>Who can run it</dt>
+            <dd className={detail.access.run_access === 'restricted' && detail.access.allowed === 0 ? 'fail' : ''}>
+              {detail.access.run_access === 'restricted' ? `${detail.access.allowed} of ${detail.access.members} people` : 'Everyone'}
+            </dd>
           </div>
           <div>
             <dt>Published</dt>
@@ -789,7 +797,19 @@ export function SkillPage() {
       </div>
 
       <section id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="tabpanel">
-        {tab === 'instructions' ? (
+        {!detail.canRead && (tab === 'instructions' || tab === 'files' || tab === 'changes') ? (
+          <div className="empty" role="note">
+            <h2>You are not allowed to run this skill</h2>
+            <p>{notAllowedText(detail.access)}</p>
+            <p>You can still see who owns it, its versions, and who can run it.</p>
+          </div>
+        ) : null}
+        {detail.canRead && !detail.canRun && tab === 'instructions' ? (
+          <p className="notice inline center" role="note">
+            You can read this skill to review it. You are not on the list of people who can run it.
+          </p>
+        ) : null}
+        {tab === 'instructions' && detail.canRead ? (
           <>
             {detail.shownVersion !== published ? (
               <p className="notice inline" role="note">
@@ -822,8 +842,9 @@ export function SkillPage() {
             <SkillMdBody key={detail.shownVersion} detail={detail} />
           </>
         ) : null}
-        {tab === 'files' ? <Files detail={detail} onVersion={setVersion} /> : null}
-        {tab === 'changes' ? (
+        {tab === 'files' && detail.canRead ? <Files detail={detail} onVersion={setVersion} /> : null}
+        {tab === 'access' ? <AccessPanel detail={detail} onSaved={reload} /> : null}
+        {tab === 'changes' && detail.canRead ? (
           <Changes
             detail={detail}
             from={from}

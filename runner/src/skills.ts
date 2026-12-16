@@ -29,7 +29,7 @@ export function localSkills(): SkillMeta[] {
 
 export function skillMeta(name: string): SkillMeta {
   const m = SLUG.test(name) ? readJson<SkillMeta>(metaFile(name)) : null;
-  if (!m) throw new Refused(`There is no synced skill named "${name}". Call sync_skills, then list_skills.`);
+  if (!m) throw new Refused(`There is no skill named "${name}" on this computer. Either it is not published, or the account this computer is signed in with is not allowed to run it. An admin or maintainer sets who can run a skill in end2end.`, `There is no skill named "${name}" on the machine: not published, or its account is not allowed to run it.`);
   return m;
 }
 
@@ -75,7 +75,7 @@ export async function syncSkills() {
     if (!published.has(m.name)) {
       rmSync(skillDir(m.name), { recursive: true, force: true });
       rmSync(metaFile(m.name), { force: true });
-      report.push({ name: m.name, version: m.version, change: 'removed: no longer published' });
+      report.push({ name: m.name, version: m.version, change: 'removed: no longer published, or this account is no longer allowed to run it' });
     }
   }
   return report;
