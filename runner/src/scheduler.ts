@@ -6,24 +6,36 @@ import { type Job, listJobs } from './jobs.js';
 import { describeSchedule, nextAfter, periodFor, saveScheduleState, scheduleState } from './schedule.js';
 import { COMPUTER, Refused } from './store.js';
 import { runUnattended } from './unattended.js';
-import { forgetVendorToken, keylessSettings, vendorToken } from './vendor.js';
+import { type Vendor, KeylessRefused, aiName, forgetVendorToken, keylessSettings, vendorToken } from './vendor.js';
 import { lastWitnessed } from './witness.js';
 
 declare const __VERSION__: string;
 export const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
 export const say = (text: string) => console.log(`${new Date().toISOString()}  ${text}`);
 
-/** Prove the keyless sign-in works, without asking Claude anything. */
+/** Prove the keyless sign-in works for every AI this machine's scheduled jobs use, without asking a model anything. */
 export async function checkKeyless(): Promise<string> {
-  try {
-    forgetVendorToken();
-    const k = await keylessSettings();
-    const t = await vendorToken(k, true);
-    return `ok: Claude accepted this machine's identity and gave it a token good for ${Math.round(t.expires_in_seconds / 60)} minutes (model ${k.model})`;
-  } catch (err) {
-    if (err instanceof Refused) return err.message;
-    throw err;
+  const used = [...new Set(listJobs().filter((j) => j.schedule).map((j) => j.vendor ?? 'anthropic'))] as Vendor[];
+  // With nothing scheduled yet, try both and report whichever is set up.
+  const vendors: Vendor[] = used.length ? used : ['anthropic', 'openai'];
+  const ok: string[] = [];
+  let notSetUp = '';
+  for (const vendor of vendors) {
+    try {
+      forgetVendorToken();
+      const k = await keylessSettings(vendor);
+      const t = await vendorToken(k, true);
+      ok.push(`${aiName(vendor)} accepted this machine's identity and gave it a token good for ${Math.round(t.expires_in_seconds / 60)} minutes (model ${k.model})`);
+    } catch (err) {
+      if (!(err instanceof Refused)) throw err;
+      if (!used.length && err instanceof KeylessRefused && /is not set up yet/.test(err.message)) {
+        notSetUp ||= err.message;
+        continue;
+      }
+      return err.message;
+    }
   }
+  return ok.length ? `ok: ${ok.join('; ')}` : notSetUp;
 }
 
 let keyless = '';

@@ -122,7 +122,7 @@ test('setup: an organization, a published skill, a company database, and a signe
 test('keyless settings: only an admin, only well-formed IDs, and never a key', async () => {
   assert.equal((await auth.api('/runner/vendor')).status, 404, 'nothing to hand a runner before an admin sets it up');
   assert.equal((await fetch(base + '/runner/vendor')).status, 401);
-  assert.deepEqual(await (await web(admin, 'GET', '/api/keyless')).json(), { keyless: null });
+  assert.deepEqual(await (await web(admin, 'GET', '/api/keyless')).json(), { keyless: null, openai: null });
 
   const put = (cookie: string, body: Record<string, unknown>) => web(cookie, 'PUT', '/api/keyless', body);
   const refused = async (over: Record<string, unknown>, status: number, why: RegExp) => {

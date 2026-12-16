@@ -10,6 +10,8 @@ export const identityJwt = (n: number) => `${b64({ alg: 'RS256', kid: 'test' })}
 
 export interface Step {
   text?: string;
+  /** The model declines. */
+  refusal?: boolean;
   tools?: { name: string; input: Record<string, unknown> }[];
 }
 
@@ -28,12 +30,25 @@ export const outside = {
   script: ((_turn: number, _body: any) => ({ text: 'Hello.' })) as (turn: number, body: any) => Step,
   failNext: 0,
   /** The models Claude offers, and where each is in its life. A model not listed here does not exist. */
-  models: { 'claude-sonnet-5-5': 'active', 'claude-haiku-5-5': 'active' } as Record<string, 'active' | 'deprecated' | 'retired'>,
+  models: { 'claude-sonnet-5-5': 'active', 'claude-haiku-5-5': 'active', 'gpt-5.2': 'active' } as Record<string, 'active' | 'deprecated' | 'retired'>,
   modelLookups: [] as string[],
+  // ChatGPT (the OpenAI API): its sign-in service and its Responses API
+  openai: {
+    exchanges: [] as Record<string, unknown>[],
+    denyExchange: false,
+    expiresIn: 3600,
+    validTokens: new Set<string>(),
+    calls: [] as { authorization: string; body: any }[],
+    failNext: 0,
+  },
   reset() {
     this.identityRequests = [];
     this.exchanges = [];
     this.calls = [];
+    this.openai.exchanges = [];
+    this.openai.calls = [];
+    this.openai.denyExchange = false;
+    this.openai.failNext = 0;
     this.denyExchange = false;
     this.identityDown = false;
     this.expiresIn = 600;
@@ -78,10 +93,48 @@ export async function startOutside(): Promise<{ url: string; close: () => Promis
       outside.validTokens.add(token);
       return send(200, { access_token: token, token_type: 'Bearer', expires_in: outside.expiresIn, scope: 'workspace:developer' });
     }
+    // OpenAI's sign-in service: a standard token exchange.
+    if (url.pathname === '/oauth/token' && req.method === 'POST') {
+      const body = await read(req);
+      outside.openai.exchanges.push(body);
+      if (outside.openai.denyExchange) return send(401, { error: 'invalid_grant', error_description: 'JWT subject token verification failed' });
+      if (body?.grant_type !== 'urn:ietf:params:oauth:grant-type:token-exchange' || body?.subject_token_type !== 'urn:ietf:params:oauth:token-type:jwt' || !body?.identity_provider_id || !body?.service_account_id) {
+        return send(400, { error: 'invalid_request', error_description: 'Missing JWT request parameter' });
+      }
+      if (typeof body.subject_token !== 'string' || body.subject_token.split('.').length !== 3) return send(401, { error: 'invalid_grant', error_description: 'JWT subject token verification failed' });
+      const token = `eyJ0ZXN0.openai-test.${outside.openai.exchanges.length}`;
+      outside.openai.validTokens.add(token);
+      return send(200, { access_token: token, issued_token_type: 'urn:ietf:params:oauth:token-type:access_token', token_type: 'Bearer', expires_in: outside.openai.expiresIn });
+    }
+    // OpenAI's Responses API, with function tools.
+    if (url.pathname === '/v1/responses' && req.method === 'POST') {
+      const body = await read(req);
+      const authorization = String(req.headers.authorization ?? '');
+      outside.openai.calls.push({ authorization, body });
+      if (!outside.openai.validTokens.has(authorization.replace(/^Bearer /, ''))) return send(401, { error: { message: 'Incorrect credentials provided.', type: 'invalid_request_error' } });
+      if (outside.openai.failNext > 0) {
+        outside.openai.failNext--;
+        return send(503, { error: { message: 'The server is overloaded.', type: 'server_error' } });
+      }
+      // Each earlier turn's items come back in the input, marked with the turn that made them.
+      const turn = new Set((body.input as any[]).filter((i) => typeof i?.id === 'string' && i.id.startsWith('fake_')).map((i) => i.id.split('_')[1])).size;
+      const step = outside.script(turn, body);
+      const output = [
+        ...(step.refusal ? [{ id: `fake_${turn}_m`, type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'refusal', refusal: 'I cannot help with that.' }] }] : []),
+        ...(step.text ? [{ id: `fake_${turn}_m`, type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: step.text }] }] : []),
+        ...(step.tools ?? []).map((t, i) => ({ id: `fake_${turn}_${i}`, type: 'function_call', status: 'completed', call_id: `call_${turn}_${i}`, name: t.name, arguments: JSON.stringify(t.input) })),
+      ];
+      return send(200, { id: `resp_${outside.openai.calls.length}`, object: 'response', status: 'completed', model: body.model, output, usage: { input_tokens: 900 + turn, output_tokens: 40, total_tokens: 940 + turn } });
+    }
     if (url.pathname.startsWith('/v1/models/') && req.method === 'GET') {
       const id = decodeURIComponent(url.pathname.slice('/v1/models/'.length));
       outside.modelLookups.push(id);
-      if (!outside.validTokens.has(String(req.headers.authorization ?? '').replace(/^Bearer /, ''))) return send(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid bearer token' } });
+      const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+      if (outside.openai.validTokens.has(bearer)) {
+        // OpenAI answers in its own shape, and says nothing about a model's life.
+        return outside.models[id] ? send(200, { id, object: 'model', created: 1760000000, owned_by: 'openai' }) : send(404, { error: { message: `The model '${id}' does not exist`, type: 'invalid_request_error', code: 'model_not_found' } });
+      }
+      if (!outside.validTokens.has(bearer)) return send(401, { type: 'error', error: { type: 'authentication_error', message: 'invalid bearer token' } });
       const life = outside.models[id];
       if (!life) return send(404, { type: 'error', error: { type: 'not_found_error', message: `model: ${id}` } });
       return send(200, { type: 'model', id, display_name: id, created_at: '2026-01-01T00:00:00Z', lifecycle: life, ...(life === 'active' ? {} : { retirement_date: '2027-03-01T00:00:00Z' }) });

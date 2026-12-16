@@ -180,7 +180,7 @@ export function Home() {
           </Link>
         </p>
         <p className="hint center">
-          end2end is in early access. Not available yet: sign-in with Microsoft, and scheduled runs with ChatGPT.
+          end2end is in early access. Not available yet: sign-in with Microsoft.
         </p>
       </section>
     </PublicShell>

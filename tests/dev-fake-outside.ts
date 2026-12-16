@@ -55,6 +55,7 @@ http
       });
       return;
     }
+    if (req.url === '/__sent_openai') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(outside.openai.calls.map((c) => c.body)));
     if (req.url === '/__sent') return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(outside.calls.map((c) => c.body)));
     const forward = http.request(inner.url + req.url, { method: req.method, headers: req.headers }, (r) => {
       res.writeHead(r.statusCode ?? 502, r.headers);

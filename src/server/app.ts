@@ -587,7 +587,7 @@ export function createApp() {
   // Keyless sign-in for the unattended runner: identifiers only, never a key.
   app.get('/api/keyless', async (c) => {
     const { userId, orgId } = c.get('session');
-    return c.json({ keyless: await withTenant(userId, orgId, (db) => getFederation(db)) });
+    return c.json(await withTenant(userId, orgId, async (db) => ({ keyless: await getFederation(db), openai: await getFederation(db, 'openai') })));
   });
 
   app.put('/api/keyless', async (c) => {
@@ -596,7 +596,7 @@ export function createApp() {
   });
 
   app.delete('/api/keyless', async (c) => {
-    if (!(await removeFederation(c.get('session')))) return c.json({ error: 'not found' }, 404);
+    if (!(await removeFederation(c.get('session'), c.req.query('vendor') === 'openai' ? 'openai' : 'anthropic'))) return c.json({ error: 'not found' }, 404);
     return c.json({ ok: true });
   });
 

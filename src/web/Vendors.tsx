@@ -309,6 +309,7 @@ export function Vendors({ me }: { me: Me }) {
       ) : !list.data.available ? (
         <>
           <KeylessSection isAdmin={isAdmin} />
+          <KeylessSection isAdmin={isAdmin} vendor="openai" />
           <div className="empty">
             <h2>Stored API keys are switched off</h2>
             <p>This server has no encryption key, so it cannot store API keys safely. Set SECRETS_KEY on the server to switch this on.</p>
@@ -317,6 +318,7 @@ export function Vendors({ me }: { me: Me }) {
       ) : (
         <>
           <KeylessSection isAdmin={isAdmin} />
+          <KeylessSection isAdmin={isAdmin} vendor="openai" />
           <p className="notice inline center spaced" role="note">
             Deploying reaches each vendor's API skill library, which is what API calls and agents use. Neither vendor offers a way to push into the skills
             list inside the Claude or ChatGPT chat apps, so that last step is still an export and an admin upload.

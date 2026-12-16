@@ -8,7 +8,8 @@ import path from 'node:path';
 import { type RunMeta, finishRun, getJob, reportFailedStart, listRunFiles, readRunFile, runScript, startRun, writeRunFile } from './jobs.js';
 import { readSkillFile, verifySkill } from './skills.js';
 import { Refused } from './store.js';
-import { type Keyless, askClaude, keylessSettings, vendorToken } from './vendor.js';
+import { converse } from './model.js';
+import { type Keyless, aiName, keylessSettings, vendorToken } from './vendor.js';
 
 const MAX_TURNS = 40;
 const MAX_MINUTES = 30;
@@ -63,10 +64,10 @@ export async function runUnattended(jobName: string, period: string | null, trig
   const job = getJob(jobName);
   const usage = { tokens_in: 0, tokens_out: 0 };
   let turns = 0;
-  // Sign-in is checked before any data is pulled, so a machine that cannot reach Claude never reads the database for nothing.
+  // Sign-in is checked before any data is pulled, so a machine that cannot reach the AI never reads the database for nothing.
   let keyless: Keyless;
   try {
-    keyless = keylessIn ?? (await keylessSettings());
+    keyless = keylessIn ?? (await keylessSettings(job.vendor ?? 'anthropic'));
     await vendorToken(keyless);
   } catch (err) {
     if (!(err instanceof Refused)) throw err;
@@ -103,35 +104,34 @@ export async function runUnattended(jobName: string, period: string | null, trig
       '',
       readSkillFile(job.skill, 'SKILL.md'),
     ].join('\n');
-    const messages: { role: 'user' | 'assistant'; content: unknown }[] = [{ role: 'user', content: first }];
+    const talk = converse(keyless, SYSTEM, TOOLS, first);
+    const AI = aiName(keyless.vendor);
     const deadline = Date.now() + MAX_MINUTES * 60_000;
     let nudges = 0;
 
     while (turns < MAX_TURNS) {
       if (Date.now() > deadline) return await fail(`The run was stopped after ${MAX_MINUTES} minutes without finishing.`);
       turns++;
-      const res = await askClaude(keyless, { model: keyless.model, max_tokens: 8000, system: SYSTEM, tools: TOOLS, messages });
-      usage.tokens_in += Number(res?.usage?.input_tokens) || 0;
-      usage.tokens_out += Number(res?.usage?.output_tokens) || 0;
-      const content: any[] = Array.isArray(res?.content) ? res.content : [];
-      if (res?.stop_reason === 'refusal') return await fail('Claude declined to carry out this run.');
-      messages.push({ role: 'assistant', content });
-      const calls = content.filter((b) => b?.type === 'tool_use');
+      const turn = await talk.ask();
+      usage.tokens_in += turn.tokens_in;
+      usage.tokens_out += turn.tokens_out;
+      if (turn.refused) return await fail(`${AI} declined to carry out this run.`);
+      const calls = turn.calls;
       if (calls.length === 0) {
-        if (++nudges > 2) return await fail('Claude stopped without finishing the run.');
-        messages.push({ role: 'user', content: 'Nobody is here to read that. Carry on with the tools, and call finish_run when the run is done or cannot be done.' });
+        if (++nudges > 2) return await fail(`${AI} stopped without finishing the run.`);
+        talk.say('Nobody is here to read that. Carry on with the tools, and call finish_run when the run is done or cannot be done.');
         continue;
       }
-      const results: unknown[] = [];
+      const results: { id: string; text: string; isError: boolean }[] = [];
       for (const call of calls) {
-        const input = (call.input ?? {}) as Record<string, unknown>;
+        const input = call.input;
         let text: string;
         let isError = false;
         try {
           if (call.name === 'finish_run') {
             if (input.status === 'failed') {
-              // Claude's own words stay in the log on this machine. end2end is told only that it stopped.
-              return await fail('Claude stopped the run. Its reason is in the run log on the runner machine.', String(input.reason ?? 'No reason given.').slice(0, 500));
+              // The AI's own words stay in the log on this machine. end2end is told only that it stopped.
+              return await fail(`${AI} stopped the run. Its reason is in the run log on the runner machine.`, String(input.reason ?? 'No reason given.').slice(0, 500));
             }
             const out = await finishRun(run, { status: 'succeeded', outputs: input.outputs, save: input.save, ...usage });
             log.push({ ended: 'succeeded', delivered: out.delivered.map((d) => path.basename(d)) });
@@ -152,9 +152,9 @@ export async function runUnattended(jobName: string, period: string | null, trig
           isError = true;
         }
         log.push({ turn: turns, tool: call.name, ...(call.name === 'run_script' ? { script: input.script } : {}), ...(input.file ? { file: input.file } : {}), refused: isError });
-        results.push({ type: 'tool_result', tool_use_id: call.id, content: text.slice(0, 60_000), ...(isError ? { is_error: true } : {}) });
+        results.push({ id: call.id, text, isError });
       }
-      messages.push({ role: 'user', content: results });
+      talk.answer(results);
     }
     return await fail(`The run was stopped after ${MAX_TURNS} steps without finishing.`);
   } catch (err) {

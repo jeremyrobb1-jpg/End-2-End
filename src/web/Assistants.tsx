@@ -314,11 +314,11 @@ export function Assistants({ me }: { me: Me }) {
         <h2 id="unattended-h">Run skills on a schedule, with nobody there</h2>
         <p className="section-lead">
           The unattended runner is a small background program for one always-on machine in your company, such as a server or a machine in your own Azure
-          account. It follows each job's schedule, signs in to Claude with no API key, and saves the result to a folder you choose. Staff computers can all
+          account. It follows each job's schedule, signs in to Claude or ChatGPT with no API key, and saves the result to a folder you choose. Staff computers can all
           be off.
         </p>
         <p className="section-lead">
-          Your data goes from that machine to Claude and nowhere else. end2end receives a record that a run happened, and a check-in once a minute so
+          Your data stays on that machine. Claude or ChatGPT is sent column names, row counts and what your approved scripts print, and nothing else. end2end receives a record that a run happened, and a check-in once a minute so
           you can see the machine is alive.
         </p>
         <p className="section-lead">
@@ -350,24 +350,25 @@ export function Assistants({ me }: { me: Me }) {
               </td>
             </tr>
             <tr>
-              <td>Allow it in Claude</td>
+              <td>Allow it in Claude or ChatGPT</td>
               <td>
-                In the Claude Console, under Workload identity, connect your identity provider and add a rule for this machine. Then enter the IDs on the{' '}
-                <Link to="/admin/vendors">Vendors page</Link> under keyless sign-in.
+                For Claude: in the Claude Console, under Workload identity, connect your identity provider and add a rule for this machine. For
+                ChatGPT: in the OpenAI Platform, create a Workload Identity Provider and map this machine to a service account. Then enter the IDs on
+                the <Link to="/admin/vendors">Vendors page</Link> under keyless sign-in.
               </td>
             </tr>
             <tr>
               <td>Connect it to end2end</td>
               <td>
                 Run <code>node end2end-runner-service.mjs signin</code> on the machine and approve in the browser. Then{' '}
-                <code>node end2end-runner-service.mjs check</code> confirms Claude accepts the machine.
+                <code>node end2end-runner-service.mjs check</code> confirms the AI accepts the machine.
               </td>
             </tr>
             <tr>
               <td>Add jobs</td>
               <td>
                 Save each job with <code>add-job</code>: the skill, where the data comes from, the output folder and the schedule. A job set up with
-                Claude on a PC can be copied across as it is.
+                Claude on a PC can be copied across as it is. Add <code>"vendor": "chatgpt"</code> to have ChatGPT do the work.
               </td>
             </tr>
             <tr>

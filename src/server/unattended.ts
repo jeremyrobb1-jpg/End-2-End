@@ -11,7 +11,9 @@ import { type Db, audit, withTenant } from './db.js';
 import { InputError, RefusedError } from './skills.js';
 
 export interface Federation {
-  vendor: 'anthropic';
+  vendor: 'anthropic' | 'openai';
+  /** OpenAI only: the Workload Identity Provider created in the OpenAI Platform. */
+  identity_provider_id?: string;
   identity_source: 'azure' | 'token_file';
   audience: string;
   identity_client_id: string;
@@ -36,6 +38,24 @@ export function validateFederation(input: Record<string, unknown>): Federation {
     if (!audience || audience.length > 200 || /\s/.test(audience)) throw new InputError('Give the audience: the app registration the machine asks Microsoft for a token for, such as api://1b2c3d4e-….');
     if (clientId && !UUID.test(clientId)) throw new InputError('The identity client ID should look like 1b2c3d4e-5f60-7182-93a4-b5c6d7e8f901, or be left empty.');
   }
+  // Anything that looks like a key is refused outright: this form must never become a place keys are kept.
+  for (const v of Object.values(input)) {
+    if (typeof v === 'string' && /sk-ant-|sk-proj-|sk-svcacct-|^sk-[A-Za-z0-9_-]{20,}/.test(v)) throw new RefusedError('That looks like an API key. Keyless sign-in stores no key: enter the IDs only.');
+  }
+  if (input.vendor === 'openai') {
+    // OpenAI does not publish the shape of these IDs, so they are checked only for being one plain token.
+    const id = (v: unknown) => /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,119}$/.test(text(v));
+    const provider = text(input.identity_provider_id);
+    if (!id(provider)) throw new InputError('Give the Workload Identity Provider ID from the OpenAI Platform.');
+    const svc = text(input.service_account_id);
+    if (!id(svc)) throw new InputError('Give the service account ID from the OpenAI Platform. The runner acts as this service account.');
+    const openaiModel = text(input.model);
+    if (!/^[a-z0-9][a-z0-9.-]{2,80}$/.test(openaiModel)) throw new InputError('Give the model the runner should use, such as gpt-5.2.');
+    return {
+      vendor: 'openai', identity_source: source, audience: source === 'azure' ? audience : '', identity_client_id: source === 'azure' ? clientId : '',
+      organization_id: '', federation_rule_id: '', identity_provider_id: provider, service_account_id: svc, workspace_id: '', model: openaiModel,
+    };
+  }
   const organization = text(input.organization_id);
   if (!UUID.test(organization)) throw new InputError('The Anthropic organization ID should look like 1b2c3d4e-5f60-7182-93a4-b5c6d7e8f901.');
   const rule = text(input.federation_rule_id);
@@ -46,20 +66,20 @@ export function validateFederation(input: Record<string, unknown>): Federation {
   if (workspace && !/^wrkspc_[A-Za-z0-9_-]{4,80}$/.test(workspace)) throw new InputError('The workspace ID starts with wrkspc_, or can be left empty when the rule covers one workspace.');
   const model = text(input.model);
   if (!/^[a-z0-9][a-z0-9.-]{2,80}$/.test(model)) throw new InputError('Give the model the runner should use, such as claude-sonnet-5-5.');
-  // Anything that looks like a key is refused outright: this form must never become a place keys are kept.
-  for (const v of Object.values(input)) {
-    if (typeof v === 'string' && /sk-ant-|sk-proj-|^sk-[A-Za-z0-9]{20,}/.test(v)) throw new RefusedError('That looks like an API key. Keyless sign-in stores no key: enter the IDs only.');
-  }
   return {
     vendor: 'anthropic', identity_source: source, audience: source === 'azure' ? audience : '', identity_client_id: source === 'azure' ? clientId : '',
     organization_id: organization.toLowerCase(), federation_rule_id: rule, service_account_id: account, workspace_id: workspace, model,
   };
 }
 
-export async function getFederation(db: Db): Promise<Federation | null> {
+const NAME = { anthropic: 'Claude (Anthropic API)', openai: 'ChatGPT (OpenAI API)' } as const;
+export const isKeylessVendor = (v: unknown): v is Federation['vendor'] => v === 'anthropic' || v === 'openai';
+
+export async function getFederation(db: Db, vendor: Federation['vendor'] = 'anthropic'): Promise<Federation | null> {
   const r = await db.query<Federation>(
-    `select vendor, identity_source, audience, identity_client_id, organization_id, federation_rule_id, service_account_id, workspace_id, model, updated_at
-       from vendor_federation where vendor = 'anthropic'`,
+    `select vendor, identity_source, audience, identity_client_id, organization_id, federation_rule_id, identity_provider_id, service_account_id, workspace_id, model, updated_at
+       from vendor_federation where vendor = $1`,
+    [vendor],
   );
   return r.rows[0] ?? null;
 }
@@ -70,28 +90,28 @@ export async function saveFederation(session: Session, input: Record<string, unk
     if (role !== 'admin') throw new RefusedError('Only an admin can set up keyless sign-in.');
     await db.query(
       `insert into vendor_federation (org_id, vendor, identity_source, audience, identity_client_id, organization_id, federation_rule_id,
-                                      service_account_id, workspace_id, model, updated_by)
-       values ($1, 'anthropic', $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                      service_account_id, workspace_id, model, updated_by, identity_provider_id)
+       values ($1, $11, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12)
        on conflict (org_id, vendor) do update set identity_source = excluded.identity_source, audience = excluded.audience,
          identity_client_id = excluded.identity_client_id, organization_id = excluded.organization_id, federation_rule_id = excluded.federation_rule_id,
          service_account_id = excluded.service_account_id, workspace_id = excluded.workspace_id, model = excluded.model,
-         updated_by = excluded.updated_by, updated_at = now()`,
-      [session.orgId, f.identity_source, f.audience, f.identity_client_id, f.organization_id, f.federation_rule_id, f.service_account_id, f.workspace_id, f.model, session.userId],
+         identity_provider_id = excluded.identity_provider_id, updated_by = excluded.updated_by, updated_at = now()`,
+      [session.orgId, f.identity_source, f.audience, f.identity_client_id, f.organization_id, f.federation_rule_id, f.service_account_id, f.workspace_id, f.model, session.userId, f.vendor, f.identity_provider_id ?? ''],
     );
     await audit(db, {
-      orgId: session.orgId, actorUserId: session.userId, action: 'vendor.keyless_saved', targetType: 'vendor', targetId: 'anthropic', source: 'web',
-      detail: { vendor: 'Claude (Anthropic API)', rule: f.federation_rule_id, model: f.model, identity: f.identity_source === 'azure' ? 'Azure managed identity' : 'Identity token file' },
+      orgId: session.orgId, actorUserId: session.userId, action: 'vendor.keyless_saved', targetType: 'vendor', targetId: f.vendor, source: 'web',
+      detail: { vendor: NAME[f.vendor], ...(f.vendor === 'openai' ? { provider: f.identity_provider_id } : { rule: f.federation_rule_id }), model: f.model, identity: f.identity_source === 'azure' ? 'Azure managed identity' : 'Identity token file' },
     });
     return f;
   });
 }
 
-export async function removeFederation(session: Session): Promise<boolean> {
+export async function removeFederation(session: Session, vendor: Federation['vendor'] = 'anthropic'): Promise<boolean> {
   return withTenant(session.userId, session.orgId, async (db, role) => {
     if (role !== 'admin') throw new RefusedError('Only an admin can remove keyless sign-in.');
-    const gone = await db.query(`delete from vendor_federation where vendor = 'anthropic'`);
+    const gone = await db.query('delete from vendor_federation where vendor = $1', [vendor]);
     if (!gone.rowCount) return false;
-    await audit(db, { orgId: session.orgId, actorUserId: session.userId, action: 'vendor.keyless_removed', targetType: 'vendor', targetId: 'anthropic', source: 'web', detail: { vendor: 'Claude (Anthropic API)' } });
+    await audit(db, { orgId: session.orgId, actorUserId: session.userId, action: 'vendor.keyless_removed', targetType: 'vendor', targetId: vendor, source: 'web', detail: { vendor: NAME[vendor] } });
     return true;
   });
 }

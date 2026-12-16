@@ -306,7 +306,8 @@ export interface JobCheck {
 
 /** The IDs for signing in to Claude with no API key. Identifiers only. */
 export interface Keyless {
-  vendor: 'anthropic';
+  vendor: 'anthropic' | 'openai';
+  identity_provider_id?: string;
   identity_source: 'azure' | 'token_file';
   audience: string;
   identity_client_id: string;

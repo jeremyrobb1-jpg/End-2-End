@@ -108,6 +108,17 @@ A skill is open to everyone in the organization (the default, and how every exis
 
 Tests: `tests/access.test.ts`.
 
+## Scheduled runs with ChatGPT
+
+The unattended runner can do a job with ChatGPT (the OpenAI API) instead of Claude: the same machine, the same tools and limits, the same health check. A job file says `"vendor": "chatgpt"`; every other job uses Claude. One machine can run both kinds.
+
+- **Keyless sign-in.** OpenAI's workload identity federation: the machine's identity token (the same Azure managed identity or token file) is exchanged at `https://auth.openai.com/oauth/token` with `grant_type` `urn:ietf:params:oauth:grant-type:token-exchange`, the Workload Identity Provider ID and the service account ID, for a token good for at most an hour. An admin enters those two IDs, the audience and the model on the Vendors page (migration 015). No key is stored anywhere.
+- **The run.** `runner/src/model.ts` holds one conversation in plain terms and turns it into Claude's Messages format or OpenAI's Responses format with function tools. The whole conversation is sent each turn with `store: false`, so nothing is kept at OpenAI between turns.
+- **The health check.** The model lookup is `GET /v1/models/{id}` at OpenAI, which says whether the model exists. OpenAI does not report deprecation there, so for ChatGPT the check catches a model that is gone, not one that is on its way out.
+- **Limits.** Tested against a stand-in that follows OpenAI's published formats, never the real service. Keeping reasoning items across turns with `store: false` relies on `include: ["reasoning.encrypted_content"]`, as documented, and has not been tried against a real reasoning model. Agents and tests in the web app still use an API key.
+
+Tests: `tests/chatgpt.test.ts`.
+
 ## The health check
 
 Between runs, the runner machine checks everything a recurring job depends on and says what changed since the job's last good run (`runner/src/health.ts`, `runner/src/baseline.ts`). It reads the data's shape and deletes what it read, sends no question to a model, and stops nothing: a flagged job still runs on schedule.
@@ -117,7 +128,7 @@ Between runs, the runner machine checks everything a recurring job depends on an
 - **When.** By itself in `serve`, weekly unless the job says `"check": "daily"` or `"monthly"`. On demand with `node end2end-runner-service.mjs health [job]`. Every run is also compared with the baseline, and what differs is attached to the run.
 - **What end2end hears.** `POST /runner/checks`: the job, and each finding as a kind, a level and one sentence with source names and counts. Column names, folder paths and the database's own error text stay in `jobs/<name>/health-log.jsonl` on the machine. end2end works the status out from the findings itself, keeps the newest sixty checks per job and machine, and records `job.check_flagged` and `job.check_cleared` when a job changes state.
 - **Where it shows.** "Job health" on the Runs page, flagged jobs first; flags and notes under each run.
-- **Limits.** The model lookup was tested against a stand-in; how the real service marks a deprecated model is read loosely from its documentation. A flag is shown and recorded, not sent to anyone: there is no email or Teams message yet. Only Claude is supported. File sources that are not CSV are checked for presence and change, not shape. The delivery-folder check has no automated test.
+- **Limits.** The model lookup was tested against a stand-in; how the real service marks a deprecated model is read loosely from its documentation. A flag is shown and recorded, not sent to anyone: there is no email or Teams message yet. File sources that are not CSV are checked for presence and change, not shape. The delivery-folder check has no automated test.
 
 Tests: `tests/health.test.ts`.
 

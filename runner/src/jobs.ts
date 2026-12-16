@@ -9,6 +9,7 @@ import { type Schedule, validateSchedule } from './schedule.js';
 import { skillDir, skillMeta, syncSkills, verifySkill } from './skills.js';
 import { type Source, type SourceResult, runSource, validateSource } from './sources.js';
 import { COMPUTER, Refused, SLUG, dir, exists, inside, readJson, sha256, writeJson } from './store.js';
+import type { Vendor } from './vendor.js';
 
 export interface Job {
   name: string;
@@ -18,6 +19,8 @@ export interface Job {
   sources: Source[];
   /** When the unattended runner starts this job by itself. A job without one only runs when someone asks. */
   schedule?: Schedule;
+  /** Which AI does the work when the job runs with nobody there. Claude when not given. */
+  vendor?: Vendor;
   /** How often the health check looks at this job between runs. Weekly when not given. */
   check?: 'daily' | 'weekly' | 'monthly';
   updated_at: string;
@@ -71,7 +74,10 @@ export function saveJob(input: Record<string, unknown>): Job {
   const schedule = input.schedule === undefined || input.schedule === null ? undefined : validateSchedule(input.schedule);
   const check = input.check === undefined || input.check === null ? undefined : input.check;
   if (check !== undefined && check !== 'daily' && check !== 'weekly' && check !== 'monthly') throw new Refused('check must be daily, weekly or monthly. It says how often the health check looks at this job.');
-  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), ...(check ? { check } : {}), updated_at: new Date().toISOString() };
+  // "chatgpt" and "claude" are what people say; the job file may use either those or the companies' names.
+  const said = input.vendor === undefined || input.vendor === null ? undefined : String(input.vendor).trim().toLowerCase();
+  const vendor: Vendor | undefined = said === undefined ? undefined : said === 'openai' || said === 'chatgpt' ? 'openai' : said === 'anthropic' || said === 'claude' ? 'anthropic' : (() => { throw new Refused('vendor must be claude or chatgpt. It says which AI does the work when the job runs with nobody there.'); })();
+  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), ...(vendor === 'openai' ? { vendor } : {}), ...(check ? { check } : {}), updated_at: new Date().toISOString() };
   writeJson(jobFile(name), job);
   return job;
 }

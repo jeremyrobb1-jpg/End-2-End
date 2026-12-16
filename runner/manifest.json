@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "end2end-runner",
   "display_name": "end2end local runner",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Run your organization's approved end2end skills on this computer, against data that stays on this computer.",
   "long_description": "Syncs the skills your organization has approved in end2end and runs them here: it pulls data from SQL Server, PostgreSQL or files on this computer, runs the skill's own scripts locally, and saves the result to a folder you choose. Source data is never sent to end2end. end2end receives only a record that a run happened: the job, the skill version, row counts, output file names and timing.",
   "author": { "name": "end2end" },

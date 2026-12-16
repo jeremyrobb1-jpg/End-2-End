@@ -13,7 +13,7 @@ import { InputError } from './skills.js';
 import { canRun, recordRefusal, refusal } from './access.js';
 import { cleanFindings, reportCheck } from './health.js';
 import { witnessSeal } from './record.js';
-import { getFederation, heartbeat } from './unattended.js';
+import { getFederation, heartbeat, isKeylessVendor } from './unattended.js';
 
 const fingerprintOf = (files: { path: string; sha256: string }[]) =>
   createHash('sha256')
@@ -205,7 +205,8 @@ export function runnerRoutes(bearer: express.RequestHandler): express.Router {
   // The keyless sign-in IDs an admin entered. Identifiers only; there is no key here to hand out.
   router.get('/vendor', safely(async (req, res) => {
     const ctx = who(req);
-    const f = await withTenant(ctx.userId, ctx.orgId, (db) => getFederation(db));
+    const vendor = isKeylessVendor(req.query.vendor) ? req.query.vendor : 'anthropic';
+    const f = await withTenant(ctx.userId, ctx.orgId, (db) => getFederation(db, vendor));
     if (!f) return void res.status(404).json({ error: 'Keyless sign-in has not been set up for this organization.' });
     res.json(f);
   }));

@@ -12,7 +12,7 @@ import { periodFor, scheduleState } from './schedule.js';
 import { syncSkills, verifySkill } from './skills.js';
 import { runSource } from './sources.js';
 import { COMPUTER, Refused, exists, readJson, sha256, writeJson } from './store.js';
-import { keylessSettings, modelState } from './vendor.js';
+import { aiName, keylessSettings, modelState } from './vendor.js';
 
 export interface CheckResult {
   job: string;
@@ -92,11 +92,12 @@ export async function checkJob(jobName: string, trigger: CheckResult['trigger'] 
 
   // The model: still offered, not on its way out, and the same one as last time.
   try {
-    const k = await keylessSettings();
+    const k = await keylessSettings(job.vendor ?? 'anthropic');
+    const ai = aiName(k.vendor);
     const m = await modelState(k);
-    if (m.state === 'missing') add('model', 'flag', `Claude no longer offers the model ${k.model}. An admin chooses another under Admin settings, Vendors.`);
-    else if (m.state === 'retired') add('model', 'flag', `Claude has retired the model ${k.model}. An admin chooses another under Admin settings, Vendors.`);
-    else if (m.state === 'deprecated') add('model', 'flag', `Claude has marked the model ${k.model} as deprecated${m.retires ? `, with ${m.retires} as its date` : ''}. Choose a newer one before it is retired.`);
+    if (m.state === 'missing') add('model', 'flag', `${ai} no longer offers the model ${k.model}. An admin chooses another under Admin settings, Vendors.`);
+    else if (m.state === 'retired') add('model', 'flag', `${ai} has retired the model ${k.model}. An admin chooses another under Admin settings, Vendors.`);
+    else if (m.state === 'deprecated') add('model', 'flag', `${ai} has marked the model ${k.model} as deprecated${m.retires ? `, with ${m.retires} as its date` : ''}. Choose a newer one before it is retired.`);
     else if (m.state === 'unknown') add('model', 'note', `Whether ${k.model} is still offered could not be confirmed: ${m.reason}.`);
     if (base?.model && base.model !== k.model) add('model', 'note', `The model changed from ${base.model} to ${k.model} since the last good run.`);
   } catch (err) {
