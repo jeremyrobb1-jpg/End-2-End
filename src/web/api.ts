@@ -280,6 +280,15 @@ export interface JobRun {
   tokens_in: number | null;
   tokens_out: number | null;
   flags: Finding[];
+  notified: Notice[];
+}
+
+/** That the runner machine told people, by which road and to how many. end2end holds no addresses. */
+export interface Notice {
+  kind: 'teams' | 'email';
+  ok: boolean;
+  to?: number;
+  attached?: number;
 }
 
 /** One thing a health check or a run found: a flag is for someone to look at, a note is a change that may be fine. */
@@ -302,6 +311,7 @@ export interface JobCheck {
   seconds_since_check: number;
   checks_kept: number;
   flagged_since: string | null;
+  notified: Notice[];
 }
 
 /** The IDs for signing in to Claude with no API key. Identifiers only. */

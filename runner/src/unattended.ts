@@ -87,7 +87,7 @@ export async function runUnattended(jobName: string, period: string | null, trig
   const fail = async (reported: string, local = reported): Promise<UnattendedResult> => {
     log.push({ ended: 'failed', reason: local });
     writeFileSync(path.join(started.folder, '.unattended-log.json'), JSON.stringify(log, null, 2));
-    const out = await finishRun(run, { status: 'failed', error: reported, ...usage });
+    const out = await finishRun(run, { status: 'failed', error: reported, local_error: local, ...usage });
     return { run, status: 'failed', reason: local, delivered: [], reported: out.reported_to_end2end, turns, ...usage };
   };
 

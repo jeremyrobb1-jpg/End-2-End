@@ -10,6 +10,7 @@ import { type Finding, compareSource, jobFolder, readBaseline } from './baseline
 import { type Job, getJob, listJobs } from './jobs.js';
 import { periodFor, scheduleState } from './schedule.js';
 import { syncSkills, verifySkill } from './skills.js';
+import { forReport, machine, notify } from './notify.js';
 import { runSource } from './sources.js';
 import { COMPUTER, Refused, exists, readJson, sha256, writeJson } from './store.js';
 import { aiName, keylessSettings, modelState } from './vendor.js';
@@ -24,6 +25,8 @@ export interface CheckResult {
   compared_with: string | null;
   findings: Finding[];
   reported?: boolean;
+  /** Who was told, when the job's health changed. */
+  told?: string[];
 }
 
 export const healthFile = (job: string) => path.join(jobFolder(job), 'health.json');
@@ -126,10 +129,25 @@ export async function checkJob(jobName: string, trigger: CheckResult['trigger'] 
     job: job.name, skill: job.skill, status: findings.some((f) => f.level === 'flag') ? 'flagged' : 'ok', checked_at: new Date().toISOString(), trigger,
     compared_with: base ? base.period ?? base.at.slice(0, 10) : null, findings,
   };
+  // People are told when the job's health changes: newly flagged, flagged for something new, or clear again. Not at every quiet check.
+  const before = lastCheck(job.name);
+  const flags = findings.filter((f) => f.level === 'flag');
+  const flagsBefore = (before?.findings ?? []).filter((f) => f.level === 'flag').map((f) => f.text);
+  const news = result.status === 'flagged' ? before?.status !== 'flagged' || flags.some((f) => !flagsBefore.includes(f.text)) : before?.status === 'flagged';
+  const sent = news && job.notify?.length
+    ? await notify(job, result.status === 'flagged'
+        ? {
+            event: 'flag', title: `${job.name}: the health check found ${flags.length} ${flags.length === 1 ? 'thing' : 'things'} to look at`, files: [],
+            facts: [['Compared with', result.compared_with ? `the last good run (${result.compared_with})` : 'nothing yet'], machine()],
+            lines: [...flags.map((f) => `- ${f.local ?? f.text}`), ...findings.filter((f) => f.level === 'note').map((f) => `- Also changed: ${f.local ?? f.text}`), 'The job still runs on schedule.'],
+          }
+        : { event: 'cleared', title: `${job.name}: the health check is clear again`, files: [], facts: [machine()], lines: ['Everything that was flagged has been dealt with.'] })
+    : [];
+  if (sent.length) result.told = sent.map((s) => (s.ok ? `${s.kind}: sent${s.to ? ` to ${s.to}` : ''}` : `${s.kind}: not sent. ${s.error}`));
   try {
     const res = await api('/runner/checks', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...result, computer: COMPUTER, findings: findings.map((f) => ({ kind: f.kind, level: f.level, text: f.text })) }),
+      body: JSON.stringify({ ...result, told: undefined, computer: COMPUTER, findings: findings.map((f) => ({ kind: f.kind, level: f.level, text: f.text })), ...(sent.length ? { notified: forReport(sent) } : {}) }),
     });
     result.reported = res.ok;
   } catch (err) {

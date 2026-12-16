@@ -27,6 +27,27 @@ export function cleanFindings(input: unknown, max = 30): StoredFinding[] {
     .filter((f) => f.text);
 }
 
+export interface StoredNotice {
+  kind: 'teams' | 'email';
+  ok: boolean;
+  to?: number;
+  attached?: number;
+}
+
+/** That messages went out: the road, whether it worked, and counts. Anything else in the report is dropped. */
+export function cleanNotified(input: unknown): StoredNotice[] {
+  const int = (v: unknown, max: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max ? v : undefined);
+  return (Array.isArray(input) ? input : [])
+    .slice(0, 10)
+    .map((n) => (n ?? {}) as Record<string, unknown>)
+    .filter((o) => o.kind === 'teams' || o.kind === 'email')
+    .map((o) => {
+      const to = int(o.to, 500);
+      const attached = int(o.attached, 50);
+      return { kind: o.kind as 'teams' | 'email', ok: o.ok === true, ...(to !== undefined ? { to } : {}), ...(attached ? { attached } : {}) };
+    });
+}
+
 export async function reportCheck(db: Db, ctx: { orgId: string; userId: string; computer: string }, body: Record<string, unknown>) {
   const job = short(body.job, 80);
   if (!job) throw new InputError('A health check report needs the job it is about.');
@@ -39,9 +60,9 @@ export async function reportCheck(db: Db, ctx: { orgId: string; userId: string; 
   const before = (await db.query<{ status: string; findings: StoredFinding[] }>('select status, findings from job_checks where job_name = $1 and computer = $2 order by checked_at desc limit 1', [job, computer])).rows[0];
   const id = (
     await db.query<{ id: string }>(
-      `insert into job_checks (org_id, user_id, computer, job_name, skill_name, status, trigger, compared_with, findings, checked_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
-      [ctx.orgId, ctx.userId, computer, job, short(body.skill, 64), status, body.trigger === 'person' ? 'person' : 'schedule', short(body.compared_with, 20) || null, JSON.stringify(findings), checkedAt.toISOString()],
+      `insert into job_checks (org_id, user_id, computer, job_name, skill_name, status, trigger, compared_with, findings, checked_at, notified)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
+      [ctx.orgId, ctx.userId, computer, job, short(body.skill, 64), status, body.trigger === 'person' ? 'person' : 'schedule', short(body.compared_with, 20) || null, JSON.stringify(findings), checkedAt.toISOString(), JSON.stringify(cleanNotified(body.notified))],
     )
   ).rows[0]!.id;
   // Keep the newest sixty checks of each job on each machine.
@@ -64,6 +85,8 @@ export async function reportCheck(db: Db, ctx: { orgId: string; userId: string; 
 export async function listChecks(db: Db) {
   const r = await db.query(
     `select distinct on (c.job_name, c.computer) c.id, c.job_name, c.skill_name, c.computer, c.status, c.trigger, c.compared_with, c.findings, c.checked_at,
+            -- who was told when this job's health last changed, which may be an earlier check than the newest
+            coalesce((select n.notified from job_checks n where n.job_name = c.job_name and n.computer = c.computer and n.notified <> '[]'::jsonb order by n.checked_at desc limit 1), '[]'::jsonb) as notified,
             extract(epoch from (now() - c.checked_at))::int as seconds_since_check,
             (select count(*)::int from job_checks h where h.job_name = c.job_name and h.computer = c.computer) as checks_kept,
             (select min(f.checked_at) from job_checks f where f.job_name = c.job_name and f.computer = c.computer and f.status = 'flagged'

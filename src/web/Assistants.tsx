@@ -372,6 +372,14 @@ export function Assistants({ me }: { me: Me }) {
               </td>
             </tr>
             <tr>
+              <td>Tell people</td>
+              <td>
+                Add <code>"notify"</code> to a job to post to a Teams channel or email people when it finishes, fails or is flagged. The machine
+                sends through your own Teams and your own mail server: save the mail server once with <code>set-mail</code>, and try it with{' '}
+                <code>notify-test</code>. end2end is told only that a message went out, and to how many people.
+              </td>
+            </tr>
+            <tr>
               <td>Leave it running</td>
               <td>
                 Start <code>node end2end-runner-service.mjs serve</code> when the machine starts. Each run, and the machine itself, appears under{' '}

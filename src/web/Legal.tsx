@@ -83,6 +83,10 @@ export function Privacy() {
       <ul>
         <li>The data a runner reads on your machines: the rows, the files and the finished results. A run summary carries names, counts and times.</li>
         <li>The passwords your runner uses to reach your databases. They stay on your machine.</li>
+        <li>
+          The messages your runner sends to your people. They go from your machine through your own Teams and your own mail server. We are told that
+          a message went out and to how many people, not to whom and not what it said.
+        </li>
         <li>An API key for scheduled runs. Your machine signs in to the AI vendor through your own identity provider.</li>
         <li>What you type into Claude or ChatGPT. That stays between you and that vendor.</li>
       </ul>

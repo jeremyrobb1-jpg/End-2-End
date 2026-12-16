@@ -11,7 +11,7 @@ import { writeArchive } from './archive.js';
 import { type Db, audit, withTenant } from './db.js';
 import { InputError } from './skills.js';
 import { canRun, recordRefusal, refusal } from './access.js';
-import { cleanFindings, reportCheck } from './health.js';
+import { cleanFindings, cleanNotified, reportCheck } from './health.js';
 import { witnessSeal } from './record.js';
 import { getFederation, heartbeat, isKeylessVendor } from './unattended.js';
 
@@ -118,11 +118,11 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
   }
   const row = await db.query<{ id: string }>(
     `insert into job_runs (org_id, user_id, skill_id, skill_name, skill_version, fingerprint, matches_published, job_name, period, status,
-                           started_at, duration_ms, computer, sources, outputs, error, trigger, model, tokens_in, tokens_out, flags)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) returning id`,
+                           started_at, duration_ms, computer, sources, outputs, error, trigger, model, tokens_in, tokens_out, flags, notified)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) returning id`,
     [ctx.orgId, ctx.userId, skill?.id ?? null, skillName, version, fingerprint, matches, jobName, period, status, started.toISOString(), Math.round(duration),
      short(body.computer, 80), JSON.stringify(sources), JSON.stringify(outputs), status === 'failed' ? short(body.error, 500) || 'No reason was given.' : null,
-     trigger, model, count(body.tokens_in), count(body.tokens_out), JSON.stringify(flags)],
+     trigger, model, count(body.tokens_in), count(body.tokens_out), JSON.stringify(flags), JSON.stringify(cleanNotified(body.notified))],
   );
   await audit(db, {
     orgId: ctx.orgId,
@@ -143,7 +143,7 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
 export async function listRuns(db: Db, skillId?: string) {
   const r = await db.query(
     `select r.id, r.skill_id, r.skill_name, r.skill_version, r.matches_published, r.job_name, r.period, r.status, r.started_at, r.duration_ms,
-            r.computer, r.sources, r.outputs, r.error, r.trigger, r.model, r.tokens_in, r.tokens_out, r.flags, u.display_name as person,
+            r.computer, r.sources, r.outputs, r.error, r.trigger, r.model, r.tokens_in, r.tokens_out, r.flags, r.notified, u.display_name as person,
             (select published_version from skills s where s.id = r.skill_id) as published_version
        from job_runs r left join users u on u.id = r.user_id
       where ($1::uuid is null or r.skill_id = $1)

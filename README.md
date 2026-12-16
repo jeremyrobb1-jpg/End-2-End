@@ -119,6 +119,29 @@ The unattended runner can do a job with ChatGPT (the OpenAI API) instead of Clau
 
 Tests: `tests/chatgpt.test.ts`.
 
+## Telling people
+
+When a job finishes, fails, or the health check changes its mind about a job, the runner machine sends the message itself (`runner/src/notify.ts`). A job names who to tell:
+
+```json
+"notify": [
+  { "kind": "teams", "webhook_env": "TEAMS_FINANCE" },
+  { "kind": "email", "to": ["cfo@yourco.com"], "attach": true, "on": ["success"] },
+  { "kind": "email", "to": ["it-oncall@yourco.com"], "on": ["failure", "flag"] }
+]
+```
+
+- **Teams.** The job names an environment variable on the machine that holds the address of a Teams workflow ("Post to a channel when a webhook request is received"). The address never goes in a file. The message is one Adaptive Card.
+- **Email.** Through the company's own mail server, saved once per machine with `set-mail mail.json` (`host`, `port`, `from`, and optionally `user` and `password_env`). A password in the file is refused. `attach` adds the finished files when they total under 20 MB.
+- **When.** `on` picks from `success`, `failure` and `flag`; all three when left out. A health flag is sent when a job becomes flagged, when a new flag appears, and when it clears; not at every check.
+- **What people get.** The detail a person inside the company needs: the real reason for a failure, the folder, which columns are gone.
+- **What end2end gets.** `notified` on the run or the check: the road, whether it worked, how many people, how many files. No addresses, no message text, no reason a message failed (migration 016).
+- **A message that cannot be sent never stops a job.** It shows on the Runs page as not sent; the reason is in the run's result on the machine.
+- `node end2end-runner-service.mjs notify-test <job>` sends a test to every channel.
+- **Limits.** Tested against a stand-in Teams channel and a stand-in mail server, not real Teams or Microsoft 365 mail. Mail is SMTP only; sending through Microsoft Graph with the machine's managed identity, which would need no mail password, is not built. Recipients are typed into the job file and are not tied to end2end groups.
+
+Tests: `tests/notify.test.ts`.
+
 ## The health check
 
 Between runs, the runner machine checks everything a recurring job depends on and says what changed since the job's last good run (`runner/src/health.ts`, `runner/src/baseline.ts`). It reads the data's shape and deletes what it read, sends no question to a model, and stops nothing: a flagged job still runs on schedule.
@@ -128,7 +151,7 @@ Between runs, the runner machine checks everything a recurring job depends on an
 - **When.** By itself in `serve`, weekly unless the job says `"check": "daily"` or `"monthly"`. On demand with `node end2end-runner-service.mjs health [job]`. Every run is also compared with the baseline, and what differs is attached to the run.
 - **What end2end hears.** `POST /runner/checks`: the job, and each finding as a kind, a level and one sentence with source names and counts. Column names, folder paths and the database's own error text stay in `jobs/<name>/health-log.jsonl` on the machine. end2end works the status out from the findings itself, keeps the newest sixty checks per job and machine, and records `job.check_flagged` and `job.check_cleared` when a job changes state.
 - **Where it shows.** "Job health" on the Runs page, flagged jobs first; flags and notes under each run.
-- **Limits.** The model lookup was tested against a stand-in; how the real service marks a deprecated model is read loosely from its documentation. A flag is shown and recorded, not sent to anyone: there is no email or Teams message yet. File sources that are not CSV are checked for presence and change, not shape. The delivery-folder check has no automated test.
+- **Limits.** The model lookup was tested against a stand-in; how the real service marks a deprecated model is read loosely from its documentation. File sources that are not CSV are checked for presence and change, not shape. The delivery-folder check has no automated test.
 
 Tests: `tests/health.test.ts`.
 

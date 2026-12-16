@@ -4,6 +4,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFile
 import path from 'node:path';
 import { api } from './auth.js';
 import { type Baseline, type Finding, jobFolder, readBaseline, runFindings, writeBaseline } from './baseline.js';
+import { type Channel, type Sent, forReport, machine, notify, validateChannel } from './notify.js';
 import { pythonFor, runPython } from './python.js';
 import { type Schedule, validateSchedule } from './schedule.js';
 import { skillDir, skillMeta, syncSkills, verifySkill } from './skills.js';
@@ -21,6 +22,8 @@ export interface Job {
   schedule?: Schedule;
   /** Which AI does the work when the job runs with nobody there. Claude when not given. */
   vendor?: Vendor;
+  /** Who is told when the job finishes, fails or is flagged: Teams channels and email addresses. Sent from this machine. */
+  notify?: Channel[];
   /** How often the health check looks at this job between runs. Weekly when not given. */
   check?: 'daily' | 'weekly' | 'monthly';
   updated_at: string;
@@ -77,7 +80,10 @@ export function saveJob(input: Record<string, unknown>): Job {
   // "chatgpt" and "claude" are what people say; the job file may use either those or the companies' names.
   const said = input.vendor === undefined || input.vendor === null ? undefined : String(input.vendor).trim().toLowerCase();
   const vendor: Vendor | undefined = said === undefined ? undefined : said === 'openai' || said === 'chatgpt' ? 'openai' : said === 'anthropic' || said === 'claude' ? 'anthropic' : (() => { throw new Refused('vendor must be claude or chatgpt. It says which AI does the work when the job runs with nobody there.'); })();
-  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), ...(vendor === 'openai' ? { vendor } : {}), ...(check ? { check } : {}), updated_at: new Date().toISOString() };
+  if (input.notify !== undefined && input.notify !== null && !Array.isArray(input.notify)) throw new Refused('"notify" is a list of Teams channels and email recipients.');
+  const tell = (Array.isArray(input.notify) ? input.notify : []).map(validateChannel);
+  if (tell.length > 6) throw new Refused('A job can tell at most 6 channels.');
+  const job: Job = { name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), ...(vendor === 'openai' ? { vendor } : {}), ...(check ? { check } : {}), ...(tell.length ? { notify: tell } : {}), updated_at: new Date().toISOString() };
   writeJson(jobFile(name), job);
   return job;
 }
@@ -137,7 +143,7 @@ export async function startRun(jobName: string, periodInput?: string | null, met
   } catch (err) {
     writeJson(path.join(root, '.run.json'), state);
     // end2end gets the version of the reason with no folder path and no database message in it.
-    await finishRun(`${job.name}/${stamp}`, { status: 'failed', error: (err as Refused).reported ?? (err as Error).message }).catch(() => {});
+    await finishRun(`${job.name}/${stamp}`, { status: 'failed', error: (err as Refused).reported ?? (err as Error).message, local_error: (err as Error).message }).catch(() => {});
     throw err;
   }
   writeJson(path.join(root, '.run.json'), state);
@@ -202,7 +208,7 @@ export async function runScript(run: string, script: string, args: unknown[]) {
 }
 
 /** Deliver the outputs, keep what the job should remember, and tell end2end that the run happened. */
-export async function finishRun(run: string, input: { status?: string; outputs?: unknown; save?: unknown; error?: string; tokens_in?: number; tokens_out?: number }) {
+export async function finishRun(run: string, input: { status?: string; outputs?: unknown; save?: unknown; error?: string; local_error?: string; tokens_in?: number; tokens_out?: number }) {
   const { root, state, job } = runPaths(run);
   if (state.finished) throw new Refused('This run is already finished.');
   const status = input.status === 'failed' ? 'failed' : 'succeeded';
@@ -246,6 +252,24 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
     writeBaseline(job, baseline);
   }
 
+  // Tell the people the job names, from this machine. They get the detail; end2end gets only that a message went out.
+  const definition = readJson<Job>(jobFile(job));
+  const when = state.period ? ` for ${state.period}` : '';
+  const sent: Sent[] = definition?.notify?.length
+    ? await notify(definition, status === 'succeeded'
+        ? {
+            event: 'success', title: `${job}: finished${when}`, files: delivered,
+            facts: [['Result', 'Succeeded'], ['Files', delivered.map((d) => path.basename(d)).join(', ') || 'None'], ['Saved to', definition.output_folder], ['Skill', `${state.skill}, version ${state.skill_version}`], ...(state.meta?.model ? [['Model', state.meta.model] as [string, string]] : []), machine()],
+            lines: flags.length ? ['Different from the last good run:', ...flags.map((f) => `- ${f.local ?? f.text}`)] : [],
+          }
+        : {
+            event: 'failure', title: `${job}: failed${when}`, files: [],
+            facts: [['Result', 'Failed'], ['Reason', String(input.local_error ?? input.error ?? 'No reason was given.').slice(0, 500)], ['Skill', `${state.skill}, version ${state.skill_version}`], machine()],
+            lines: ['Nothing was delivered.'],
+          })
+    : [];
+  if (sent.length) writeJson(path.join(root, '.notified.json'), sent);
+
   // The whole report. Names, counts and times: nothing from inside the data.
   const report = {
     job, skill: state.skill, skill_version: state.skill_version, fingerprint: state.fingerprint, period: state.period, status,
@@ -255,6 +279,7 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
     ...(state.meta ? { trigger: state.meta.trigger, ...(state.meta.model ? { model: state.meta.model } : {}) } : {}),
     ...(Number.isInteger(input.tokens_in) ? { tokens_in: input.tokens_in } : {}), ...(Number.isInteger(input.tokens_out) ? { tokens_out: input.tokens_out } : {}),
     ...(flags.length ? { flags: flags.map((f) => ({ kind: f.kind, level: f.level, text: f.text })) } : {}),
+    ...(sent.length ? { notified: forReport(sent) } : {}),
   };
   let reported = false;
   let matches: boolean | null = null;
@@ -266,7 +291,7 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
     reported = false;
   }
   if (!reported) writeJson(path.join(dir('unsent'), `${run.replace('/', '--')}.json`), report);
-  return { status, delivered, kept_for_next_time: kept, reported_to_end2end: reported, ran_the_approved_version: matches, changed_since_last_good_run: flags.map((f) => f.local ?? f.text), what_was_reported: report };
+  return { status, delivered, kept_for_next_time: kept, reported_to_end2end: reported, ran_the_approved_version: matches, changed_since_last_good_run: flags.map((f) => f.local ?? f.text), told: sent.map((s) => (s.ok ? `${s.kind}: sent${s.to ? ` to ${s.to}` : ''}` : `${s.kind}: not sent. ${s.error}`)), what_was_reported: report };
 }
 
 /** A run that could not even start (no sign-in to the AI vendor, say) is still a failed run, and end2end is told. */
@@ -278,9 +303,14 @@ export async function reportFailedStart(jobName: string, period: string | null, 
   } catch {
     return false;
   }
+  // A run that never started is news too.
+  const sent = job.notify?.length
+    ? await notify(job, { event: 'failure', title: `${job.name}: failed${period ? ` for ${period}` : ''}`, files: [], facts: [['Result', 'Failed before it started'], ['Reason', reason.slice(0, 500)], machine()], lines: ['No data was read and nothing was delivered.'] })
+    : [];
   const report = {
     job: job.name, skill: job.skill, skill_version: skill.version, fingerprint: skill.fingerprint, period, status: 'failed', started_at: new Date().toISOString(), duration_ms: 0,
     computer: COMPUTER, sources: [], outputs: [], error: reason.slice(0, 500), trigger: meta.trigger, ...(meta.model ? { model: meta.model } : {}),
+    ...(sent.length ? { notified: forReport(sent) } : {}),
   };
   const res = await api('/runner/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(report) }).catch(() => null);
   if (!res?.ok) writeJson(path.join(dir('unsent'), `${job.name}--failed-start-${Date.now()}.json`), report);

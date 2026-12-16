@@ -7,6 +7,7 @@ import path from 'node:path';
 import { api, beginSignIn, isSignedIn } from './auth.js';
 import { checkDueJobs, checkJob, describeCheck } from './health.js';
 import { getJob, listJobs, saveJob, sendUnsent } from './jobs.js';
+import { mailSettings, notify, saveMail } from './notify.js';
 import { describeSchedule, scheduleState } from './schedule.js';
 import { VERSION, checkIn, checkKeyless, noteKeyless, say, scheduled, tick } from './scheduler.js';
 import { localSkills, syncSkills } from './skills.js';
@@ -92,6 +93,8 @@ const HELP = `end2end unattended runner ${VERSION}
   jobs                The jobs on this machine and when each runs next.
   check               Test keyless sign-in to Claude. Asks Claude nothing and costs nothing.
   run <job> [period]  Run one job now, with no person. period looks like 2026-02.
+  set-mail <file>     Save how this machine sends email: a JSON file with host, port, from, and optionally user and password_env.
+  notify-test <job>   Send a test message to every Teams channel and email address the job names.
   health [job]        Check what a job depends on: its data, model, skill and carried-over files. Reads no model and stops nothing.
   seals               Check end2end's activity record against the seal kept on this machine, and keep a new seal.
   serve               Stay running and follow the schedules. This is what the machine runs all the time.
@@ -115,12 +118,30 @@ async function main() {
       console.log(JSON.stringify({ signed_in: isSignedIn(), account: me, end2end: SERVER, machine: COMPUTER, folder: HOME, version: VERSION, skills: localSkills().map((s) => `${s.name} v${s.version}`), jobs: listJobs().map((j) => j.name) }, null, 2));
       return;
     }
+    case 'set-mail': {
+      if (!rest[0]) throw new Refused('Give the JSON file with the mail settings: host, port, from, and optionally user and password_env.');
+      let input: Record<string, unknown>;
+      try {
+        input = JSON.parse(readFileSync(rest[0], 'utf8')) as Record<string, unknown>;
+      } catch {
+        throw new Refused(`${rest[0]} could not be read as JSON.`);
+      }
+      const saved = saveMail(input);
+      return void console.log(JSON.stringify({ saved: true, sends_through: `${saved.host}:${saved.port}`, from: saved.from, signs_in: saved.user ? `as ${saved.user}, password from ${saved.password_env}` : 'no sign-in' }, null, 2));
+    }
+    case 'notify-test': {
+      if (!rest[0]) throw new Refused('Name the job whose channels to test.');
+      const job = getJob(rest[0]);
+      if (!job.notify?.length) throw new Refused(`${job.name} names nobody to tell. Add "notify" to its job file and save it again with add-job.`);
+      const sent = await notify({ notify: job.notify.map((c) => ({ ...c, on: ['success'] })) }, { event: 'success', title: `${job.name}: this is a test`, files: [], facts: [['Sent by', 'the end2end runner'], ['Machine', COMPUTER]], lines: ['If you can read this, messages from this job reach you.'] });
+      return void console.log(JSON.stringify({ mail: mailSettings() ? 'set' : 'not set', results: sent.map((s) => ({ channel: s.kind, ...(s.to ? { people: s.to } : {}), result: s.ok ? 'sent' : `not sent: ${s.error}` })) }, null, 2));
+    }
     case 'health': {
       const names = rest[0] ? [getJob(rest[0]).name] : listJobs().map((j) => j.name);
       const out = [];
       for (const name of names) {
         const r = await checkJob(name, 'person');
-        out.push({ job: r.job, status: r.status === 'ok' ? 'nothing to look at' : 'flagged', compared_with: r.compared_with ?? 'no good run yet', checked: describeCheck(getJob(name)), told_end2end: r.reported, findings: r.findings.map((f) => `${f.level === 'flag' ? 'LOOK' : 'changed'}: ${f.local ?? f.text}`) });
+        out.push({ job: r.job, status: r.status === 'ok' ? 'nothing to look at' : 'flagged', compared_with: r.compared_with ?? 'no good run yet', checked: describeCheck(getJob(name)), told_end2end: r.reported, ...(r.told ? { told_people: r.told } : {}), findings: r.findings.map((f) => `${f.level === 'flag' ? 'LOOK' : 'changed'}: ${f.local ?? f.text}`) });
       }
       return void console.log(JSON.stringify(out, null, 2));
     }

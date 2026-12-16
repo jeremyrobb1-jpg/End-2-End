@@ -1,8 +1,27 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { type Finding, type JobCheck, type JobRun, type RunnerMachine, formatWhen, useJson } from './api';
+import { type Finding, type JobCheck, type JobRun, type Notice, type RunnerMachine, formatWhen, useJson } from './api';
 
 const KIND: Record<Finding['kind'], string> = { data: 'Data', model: 'Model', skill: 'Skill', reference: 'Carried-over file', delivery: 'Delivery' };
+
+/** Who the runner machine told, in a few words. A message that did not go out is said plainly. */
+function Told({ list }: { list: Notice[] }) {
+  if (!list?.length) return null;
+  const words = (n: Notice) => {
+    const people = n.to === 1 ? '1 person' : `${n.to ?? 0} people`;
+    if (n.kind === 'teams') return n.ok ? 'Posted to Teams' : 'Teams message not sent';
+    return n.ok ? `Emailed ${people}${n.attached ? `, ${n.attached === 1 ? '1 file' : `${n.attached} files`} attached` : ''}` : `Email to ${people} not sent`;
+  };
+  return (
+    <>
+      {list.map((n, i) => (
+        <span key={i} className={`sub told ${n.ok ? '' : 'fail'}`}>
+          {words(n)}
+        </span>
+      ))}
+    </>
+  );
+}
 
 /** Flags first, then notes, each with what it is about. */
 function Findings({ list }: { list: Finding[] }) {
@@ -54,6 +73,7 @@ export function JobHealth({ checks }: { checks: JobCheck[] }) {
                   {c.status === 'flagged' ? 'Flagged' : 'Healthy'}
                   {c.status === 'flagged' && c.flagged_since ? <span className="sub">Since {formatWhen(c.flagged_since)}</span> : null}
                   {c.status === 'flagged' ? <span className="sub">The job still runs</span> : null}
+                  <Told list={c.notified} />
                 </td>
                 <td>{c.findings.length === 0 ? <span className="muted">Nothing changed since the last good run</span> : <Findings list={c.findings} />}</td>
                 <td className={stale ? 'fail' : 'muted'}>
@@ -113,6 +133,7 @@ export function RunsTable({ runs, showSkill }: { runs: JobRun[]; showSkill: bool
               {r.status === 'succeeded' ? 'Succeeded' : 'Failed'}
               {r.error ? <span className="sub">{r.error}</span> : null}
               {r.outputs.length > 0 ? <span className="sub">Made {r.outputs.join(', ')}</span> : null}
+              <Told list={r.notified} />
               {r.flags?.length ? (
                 <>
                   <span className="sub">Different from the last good run:</span>
