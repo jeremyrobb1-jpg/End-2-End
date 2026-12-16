@@ -321,6 +321,10 @@ export function Assistants({ me }: { me: Me }) {
           Your data goes from that machine to Claude and nowhere else. end2end receives a record that a run happened, and a check-in once a minute so
           you can see the machine is alive.
         </p>
+        <p className="section-lead">
+          The same machine keeps end2end honest. Once a day it saves a seal of the activity record in its own folder, and checks the record against
+          the seal from the day before. If history here were ever rewritten, your machine would say so.
+        </p>
         <p className="center download-line">
           <a className="button" href="/downloads/end2end-runner-service.mjs" download>
             Download the unattended runner

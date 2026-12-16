@@ -10,6 +10,7 @@ import express from 'express';
 import { writeArchive } from './archive.js';
 import { type Db, audit, withTenant } from './db.js';
 import { InputError } from './skills.js';
+import { witnessSeal } from './record.js';
 import { getFederation, heartbeat } from './unattended.js';
 
 const fingerprintOf = (files: { path: string; sha256: string }[]) =>
@@ -191,6 +192,12 @@ export function runnerRoutes(bearer: express.RequestHandler): express.Router {
     const f = await withTenant(ctx.userId, ctx.orgId, (db) => getFederation(db));
     if (!f) return void res.status(404).json({ error: 'Keyless sign-in has not been set up for this organization.' });
     res.json(f);
+  }));
+
+  // A fresh seal for the machine to keep, and the fingerprint held here for the event it sealed last time.
+  router.post('/record/seal', express.json({ limit: '8kb' }), safely(async (req, res) => {
+    const ctx = who(req);
+    res.json(await withTenant(ctx.userId, ctx.orgId, (db) => witnessSeal(db, ctx, req.body)));
   }));
 
   router.post('/heartbeat', express.json({ limit: '64kb' }), safely(async (req, res) => {

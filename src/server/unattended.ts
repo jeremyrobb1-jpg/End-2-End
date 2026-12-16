@@ -117,19 +117,33 @@ export async function heartbeat(db: Db, ctx: { orgId: string; userId: string; co
       running: o.running === true,
     };
   }).filter((j) => j.name);
+  // What the machine found when it compared the record here with the seal it keeps. Older runners send nothing.
+  const rec = (body.record ?? {}) as Record<string, unknown>;
+  const check = short(rec.check, 300) || null;
+  const checkedAt = check ? when(rec.checked_at) : null;
+  const seq = Number.isInteger(rec.seq) && Number(rec.seq) > 0 ? Number(rec.seq) : null;
+  const before = (await db.query<{ record_check: string | null }>('select record_check from runners where computer = $1', [computer])).rows[0]?.record_check ?? null;
   await db.query(
-    `insert into runners (org_id, user_id, computer, version, keyless, jobs, started_at, last_seen_at)
-     values ($1, $2, $3, $4, $5, $6, $7, now())
+    `insert into runners (org_id, user_id, computer, version, keyless, jobs, started_at, last_seen_at, record_check, record_checked_at, record_seq)
+     values ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9, $10)
      on conflict (org_id, computer) do update set user_id = excluded.user_id, version = excluded.version, keyless = excluded.keyless,
-       jobs = excluded.jobs, started_at = excluded.started_at, last_seen_at = now()`,
-    [ctx.orgId, ctx.userId, computer, short(body.version, 20), short(body.keyless, 300), JSON.stringify(jobs), when(body.started_at)],
+       jobs = excluded.jobs, started_at = excluded.started_at, last_seen_at = now(),
+       record_check = coalesce(excluded.record_check, runners.record_check),
+       record_checked_at = coalesce(excluded.record_checked_at, runners.record_checked_at),
+       record_seq = coalesce(excluded.record_seq, runners.record_seq)`,
+    [ctx.orgId, ctx.userId, computer, short(body.version, 20), short(body.keyless, 300), JSON.stringify(jobs), when(body.started_at), check, checkedAt, seq],
   );
+  // A machine saying the record no longer matches its seal goes on the record itself, once per finding.
+  if (check && check !== 'ok' && check !== before) {
+    await audit(db, { orgId: ctx.orgId, actorUserId: ctx.userId, action: 'record.mismatch_reported', targetType: 'org', targetId: ctx.orgId, source: 'runner', detail: { computer, finding: check } });
+  }
   return { ok: true };
 }
 
 export async function listRunners(db: Db) {
   const r = await db.query(
     `select r.id, r.computer, r.version, r.keyless, r.jobs, r.started_at, r.last_seen_at, u.display_name as signed_in_by,
+            r.record_check, r.record_checked_at, r.record_seq,
             extract(epoch from (now() - r.last_seen_at))::int as seconds_since_seen
        from runners r left join users u on u.id = r.user_id
       order by r.last_seen_at desc limit 50`,

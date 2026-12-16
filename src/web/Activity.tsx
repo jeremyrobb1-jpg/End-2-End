@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { type AuditEvent, type Me, formatWhen, useJson } from './api';
+import { RecordPanel } from './Record';
 
 export const ACTION_LABEL: Record<string, string> = {
   'org.created': 'Organization created',
@@ -26,6 +27,9 @@ export const ACTION_LABEL: Record<string, string> = {
   'version.rollback_proposed': 'Rollback proposed',
   'assistant.connected': 'Assistant connected',
   'assistant.disconnected': 'Assistant disconnected',
+  'record.sealed': 'Seal of the record taken',
+  'record.exported': 'Evidence pack downloaded',
+  'record.mismatch_reported': 'A runner machine reported the record does not match its seal',
   'connection.created': 'Connection added',
   'connection.changed': 'Connection changed',
   'connection.deleted': 'Connection deleted',
@@ -87,8 +91,10 @@ export function Activity({ me }: { me: Me }) {
     <>
       <header className="page-head">
         <h1>Activity</h1>
-        <p>An append-only record of every change, and of everything assistants read. Entries cannot be edited or deleted.</p>
+        <p>The record of every change, and of everything assistants read. Entries cannot be edited or deleted, and each one is locked to the one before it.</p>
       </header>
+
+      <RecordPanel me={me} />
 
       <div className="toolbar" role="search">
         <label htmlFor="a-q">Search</label>
@@ -130,6 +136,7 @@ export function Activity({ me }: { me: Me }) {
           <table className="table">
             <thead>
               <tr>
+                <th scope="col">Event</th>
                 <th scope="col">When</th>
                 <th scope="col">What happened</th>
                 <th scope="col">Detail</th>
@@ -140,6 +147,7 @@ export function Activity({ me }: { me: Me }) {
             <tbody>
               {events.data.events.map((e) => (
                 <tr key={e.id}>
+                  <td className="muted mono">{e.seq}</td>
                   <td className="muted nowrap">{formatWhen(e.created_at)}</td>
                   <td>{ACTION_LABEL[e.action] ?? <span className="mono">{e.action}</span>}</td>
                   <td className="mono">{describeDetail(e)}</td>

@@ -403,3 +403,89 @@ test('the machine checks in, and end2end shows it with its schedule and nothing 
   const none = await runUnattended('ledger', '2026-11', 'schedule');
   assert.match(none.reason!, /Keyless sign-in is not set up yet/);
 });
+
+// The runner machine as an independent witness of end2end's record: it keeps seals in a file
+// on the company's side, and compares the record against the last one by itself.
+const witnessing = await import('../runner/src/witness.js');
+const rewriteHistory = async (sql: string, params: unknown[] = []) => {
+  const c = await pool.connect();
+  try {
+    await c.query('begin');
+    await c.query('alter table audit_events no force row level security');
+    await c.query('alter table audit_events disable trigger audit_no_update_delete');
+    await c.query(sql, params);
+    await c.query('alter table audit_events enable trigger audit_no_update_delete');
+    await c.query('alter table audit_events force row level security');
+    await c.query('commit');
+  } catch (err) {
+    await c.query('rollback');
+    throw err;
+  } finally {
+    c.release();
+  }
+};
+const recordNow = async () => (await web(admin, 'GET', '/api/record')).json();
+
+test('the machine keeps a seal of the record on the company side, and each new check agrees with the last', async () => {
+  assert.equal((await fetch(base + '/runner/record/seal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+  assert.deepEqual(witnessing.keptSeals(), []);
+  const first = await witnessing.witness(true);
+  assert.equal(first!.check, 'ok');
+  const kept = witnessing.keptSeals();
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0]!.organization, 'Copperline');
+  assert.equal(first!.seq, kept[0]!.head_seq);
+  assert.match(readFileSync(witnessing.sealsFile(), 'utf8'), /^\{"end2end_seal":1,/);
+  assert.equal((await recordNow()).head_hash, kept[0]!.head_hash, 'the seal covers the event of its own taking');
+
+  assert.equal((await witnessing.witness())!.checked_at, first!.checked_at, 'not again the same day');
+  await web(admin, 'POST', '/api/teams', { name: 'Close team' });
+  const second = await witnessing.witness(true);
+  assert.equal(second!.check, 'ok');
+  assert.equal(witnessing.keptSeals().length, 2);
+  assert.ok(second!.seq! > first!.seq!);
+
+  await scheduler.checkIn();
+  const r = await recordNow();
+  assert.equal(r.intact, true);
+  assert.equal(r.witnesses.length, 1);
+  assert.deepEqual({ computer: r.witnesses[0].computer, check: r.witnesses[0].record_check, seq: r.witnesses[0].record_seq }, { computer: os.hostname(), check: 'ok', seq: second!.seq });
+  const { runners } = await (await web(admin, 'GET', '/api/runners')).json();
+  assert.equal(runners[0].record_check, 'ok');
+});
+
+test('history is rewritten and every fingerprint rebuilt: end2end looks whole, and the machine still catches it', async () => {
+  const sealed = witnessing.keptSeals().at(-1)!;
+  await rewriteHistory(`update audit_events set detail = '{"name":"Something else"}'::jsonb where org_id = $1 and action = 'team.created'`, [orgId]);
+  assert.equal((await recordNow()).intact, false);
+  await rewriteHistory(
+    `do $$ declare r audit_events; v_prev text := repeat('0', 64); begin
+       for r in select * from audit_events where org_id = '${orgId}' order by seq loop
+         update audit_events set prev_hash = v_prev, hash = encode(sha256(convert_to(app.audit_line(v_prev, r.seq, r), 'UTF8')), 'hex') where id = r.id returning hash into v_prev;
+       end loop; end $$`,
+  );
+  assert.equal((await recordNow()).intact, true, 'rebuilt, it is consistent with itself');
+
+  const found = await witnessing.witness(true);
+  assert.match(found!.check, new RegExp(`^Event ${sealed.head_seq} at end2end no longer has the fingerprint this machine sealed on \\d{4}-\\d{2}-\\d{2}\\. The record has been rewritten\\.$`));
+  assert.equal(found!.seq, sealed.head_seq);
+  assert.equal(witnessing.keptSeals().length, 2, 'no new seal is kept for a record that does not match the last one');
+
+  await scheduler.checkIn();
+  await scheduler.checkIn();
+  const r = await recordNow();
+  assert.match(r.witnesses[0].record_check, /has been rewritten/);
+  const reported = (await withOrgJob(orgId, (d) => d.query<{ detail: { computer: string; finding: string } }>(`select detail from audit_events where action = 'record.mismatch_reported'`))).rows;
+  assert.equal(reported.length, 1, 'the finding goes on the record once, not at every check-in');
+  assert.equal(reported[0]!.detail.computer, os.hostname());
+});
+
+test('the newest events are cut off instead: the machine sees the record is shorter than the one it sealed', async () => {
+  rmSync(witnessing.sealsFile());
+  const fresh = await witnessing.witness(true);
+  assert.equal(fresh!.check, 'ok');
+  await rewriteHistory('delete from audit_events where org_id = $1 and seq > $2', [orgId, fresh!.seq! - 2]);
+  assert.equal((await recordNow()).intact, true);
+  const found = await witnessing.witness(true);
+  assert.match(found!.check, new RegExp(`^end2end's record no longer holds event ${fresh!.seq}, which this machine sealed on .* Events have been removed\\.$`));
+});

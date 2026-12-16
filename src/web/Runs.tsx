@@ -89,6 +89,7 @@ export function RunnerMachines({ machines }: { machines: RunnerMachine[] }) {
             <th scope="col">Machine</th>
             <th scope="col">Status</th>
             <th scope="col">Sign-in to Claude</th>
+            <th scope="col">end2end's record</th>
             <th scope="col">Scheduled jobs</th>
           </tr>
         </thead>
@@ -107,6 +108,15 @@ export function RunnerMachines({ machines }: { machines: RunnerMachine[] }) {
                   <span className="sub">Last checked in {ago(m.seconds_since_seen)}</span>
                 </td>
                 <td className={m.keyless === 'ok' ? 'pass' : m.keyless ? 'fail' : 'muted'}>{m.keyless === 'ok' ? 'Working, no key stored' : m.keyless || 'Not checked yet'}</td>
+                <td className={m.record_check === 'ok' ? 'pass' : m.record_check ? 'fail' : 'muted'}>
+                  {m.record_check === 'ok' ? 'Matches the seal kept on this machine' : m.record_check || 'Not checked yet'}
+                  {m.record_check && m.record_checked_at ? (
+                    <span className="sub">
+                      Checked {formatWhen(m.record_checked_at)}
+                      {m.record_seq ? `, sealed through event ${Number(m.record_seq).toLocaleString('en-US')}` : ''}
+                    </span>
+                  ) : null}
+                </td>
                 <td>
                   {m.jobs.length === 0 ? (
                     <span className="muted">Nothing scheduled</span>

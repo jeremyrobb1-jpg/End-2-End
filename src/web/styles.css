@@ -3803,3 +3803,60 @@ fieldset.field .check {
   color: var(--ink-muted);
   text-wrap: balance;
 }
+
+/* ---------------------------------------------------------- the record as evidence */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.record {
+  margin: 0 0 32px;
+  padding: 0 0 28px;
+  border-bottom: 1px solid var(--border);
+}
+
+.record .facts {
+  margin-top: 0;
+}
+
+.record .facts > div {
+  text-align: center;
+}
+
+.record-lead {
+  margin: 20px auto 0;
+}
+
+.record-note {
+  margin: 16px auto 0;
+  max-width: 68ch;
+  text-align: center;
+  text-wrap: balance;
+  font-weight: 500;
+}
+
+.witnesses {
+  list-style: none;
+  margin: 16px auto 0;
+  padding: 0;
+  max-width: 68ch;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--ink-muted);
+  font-size: 14px;
+}
+
+.witnesses li + li {
+  margin-top: 6px;
+}
+
+.witnesses li.fail {
+  color: var(--removed);
+  font-weight: 500;
+}

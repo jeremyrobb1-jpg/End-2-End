@@ -290,11 +290,15 @@ export interface RunnerMachine {
   last_seen_at: string;
   seconds_since_seen: number;
   signed_in_by: string | null;
+  record_check: string | null;
+  record_checked_at: string | null;
+  record_seq: string | null;
   jobs: { name: string; skill: string; schedule: string; next_run_at: string | null; last_run_at: string | null; last_status: 'succeeded' | 'failed' | null; running: boolean }[];
 }
 
 export interface AuditEvent {
   id: string;
+  seq: string;
   action: string;
   target_type: string | null;
   target_id: string | null;

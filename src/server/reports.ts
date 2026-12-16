@@ -33,11 +33,11 @@ export function readFilter(q: Record<string, string | undefined>): ActivityFilte
 
 export async function listActivity(db: Db, filter: ActivityFilter, limit: number) {
   const r = await db.query(
-    `select e.id, e.action, e.target_type, e.target_id, e.source, e.detail, e.created_at,
+    `select e.id, e.seq, e.action, e.target_type, e.target_id, e.source, e.detail, e.created_at,
             u.display_name as actor
        from audit_events e left join users u on u.id = e.actor_user_id
-      where ($1::date is null or e.created_at >= $1::date)
-        and ($2::date is null or e.created_at < $2::date + 1)
+      where ($1::date is null or e.created_at >= ($1::date)::timestamp at time zone 'UTC')
+        and ($2::date is null or e.created_at < ($2::date + 1)::timestamp at time zone 'UTC')
         and ($3::text is null or e.source = $3)
         and ($4::text is null or e.action ilike '%' || $4 || '%' or e.detail::text ilike '%' || $4 || '%' or u.display_name ilike '%' || $4 || '%')
       order by e.created_at desc, e.id desc
@@ -61,7 +61,7 @@ export async function activityCsv(db: Db, ctx: { orgId: string; userId: string }
   return csv([
     ['Event', 'When (UTC)', 'Who', 'Action', 'Through', 'Target type', 'Target id', 'Detail'],
     ...rows.map((e) => [
-      e.id,
+      e.seq,
       new Date(e.created_at).toISOString(),
       e.actor ?? 'System',
       e.action,

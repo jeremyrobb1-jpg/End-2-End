@@ -52,6 +52,7 @@ import {
 } from './evals.js';
 import { activityCsv, listActivity, readFilter, reviewTrailCsv } from './reports.js';
 import { inBackground } from './background.js';
+import { checkSeal, evidencePack, makeSeal, recordStatus, witnesses } from './record.js';
 import { listRuns } from './runner.js';
 import { forgetRunner, getFederation, listRunners, removeFederation, saveFederation } from './unattended.js';
 import { secretsAvailable } from './secrets.js';
@@ -339,6 +340,29 @@ export function createApp() {
     const limit = Math.min(Math.max(Number(c.req.query('limit')) || 100, 1), 500);
     const events = await withTenant(userId, orgId, (db) => listActivity(db, readFilter(c.req.query()), limit));
     return c.json({ events });
+  });
+
+  // The record as evidence: is it intact, a seal to keep, a seal to check, and the whole record to verify elsewhere.
+  app.get('/api/record', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json(await withTenant(userId, orgId, async (db) => ({ ...(await recordStatus(db)), witnesses: await witnesses(db) })));
+  });
+
+  app.post('/api/record/seal', async (c) => {
+    const { userId, orgId } = c.get('session');
+    return c.json(await withTenant(userId, orgId, (db, role) => makeSeal(db, { orgId, userId }, role)));
+  });
+
+  app.post('/api/record/check', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const body = await c.req.json().catch(() => null);
+    return c.json(await withTenant(userId, orgId, (db) => checkSeal(db, orgId, body)));
+  });
+
+  app.get('/api/record/evidence', async (c) => {
+    const { userId, orgId } = c.get('session');
+    const pack = await withTenant(userId, orgId, (db, role) => evidencePack(db, { orgId, userId }, role));
+    return c.body(pack.zip as never, 200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${pack.name}"`, 'Cache-Control': 'no-store' });
   });
 
   // Evidence for auditors. Admins only, and each export is itself recorded.

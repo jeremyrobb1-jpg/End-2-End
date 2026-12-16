@@ -11,6 +11,17 @@ import { VERSION, checkIn, checkKeyless, noteKeyless, say, scheduled, tick } fro
 import { localSkills, syncSkills } from './skills.js';
 import { COMPUTER, HOME, Refused, SERVER, readJson } from './store.js';
 import { runUnattended } from './unattended.js';
+import { keptSeals, sealsFile, witness } from './witness.js';
+
+let saidRecord = '';
+/** Compare end2end's record with the seal kept here and keep a new one. Speaks only when there is something new to say. */
+async function watchRecord(force = false) {
+  const w = await witness(force).catch(() => null);
+  if (!w) return;
+  const line = w.check === 'ok' ? `record: end2end's record matches the seal kept on this machine. New seal kept for the first ${w.seq} events, in ${sealsFile()}` : `record: ${w.check} The seals are in ${sealsFile()}`;
+  if (line !== saidRecord) say(line);
+  saidRecord = line;
+}
 
 async function serve() {
   if (!isSignedIn()) throw new Refused('This machine is not signed in to end2end. Run:  node end2end-runner-service.mjs signin');
@@ -31,6 +42,7 @@ async function serve() {
   noteKeyless(first);
   say(`keyless sign-in: ${first}`);
   for (const { job, state } of scheduled(new Date())) say(`${job.name}: ${describeSchedule(job.schedule)}; next run ${state.next_run_at}`);
+  await watchRecord();
   await checkIn();
 
   let stopping = false;
@@ -50,6 +62,7 @@ async function serve() {
       if (Date.now() - lastCheckIn >= Math.min(60_000, every * 2)) {
         lastCheckIn = Date.now();
         await sendUnsent().catch(() => 0);
+        await watchRecord();
         await checkIn();
       }
     })()
@@ -76,6 +89,7 @@ const HELP = `end2end unattended runner ${VERSION}
   jobs                The jobs on this machine and when each runs next.
   check               Test keyless sign-in to Claude. Asks Claude nothing and costs nothing.
   run <job> [period]  Run one job now, with no person. period looks like 2026-02.
+  seals               Check end2end's activity record against the seal kept on this machine, and keep a new seal.
   serve               Stay running and follow the schedules. This is what the machine runs all the time.
 
 Settings (environment variables): END2END_HOME (where files are kept), END2END_URL (your end2end address).`;
@@ -95,6 +109,12 @@ async function main() {
     case 'status': {
       const me = isSignedIn() ? await api('/runner/me').then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
       console.log(JSON.stringify({ signed_in: isSignedIn(), account: me, end2end: SERVER, machine: COMPUTER, folder: HOME, version: VERSION, skills: localSkills().map((s) => `${s.name} v${s.version}`), jobs: listJobs().map((j) => j.name) }, null, 2));
+      return;
+    }
+    case 'seals': {
+      const w = await witness(true);
+      const kept = keptSeals();
+      console.log(JSON.stringify({ file: sealsFile(), seals_kept: kept.length, newest: kept.at(-1) ?? null, check: w?.check ?? 'end2end could not be reached just now' }, null, 2));
       return;
     }
     case 'sync':

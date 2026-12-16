@@ -7,6 +7,7 @@ import { describeSchedule, nextAfter, periodFor, saveScheduleState, scheduleStat
 import { COMPUTER, Refused } from './store.js';
 import { runUnattended } from './unattended.js';
 import { forgetVendorToken, keylessSettings, vendorToken } from './vendor.js';
+import { lastWitnessed } from './witness.js';
 
 declare const __VERSION__: string;
 export const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
@@ -44,7 +45,7 @@ export async function checkIn() {
   }));
   await api('/runner/heartbeat', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ computer: COMPUTER, version: VERSION, started_at: startedAt, keyless: keyless.startsWith('ok') ? 'ok' : keyless, jobs }),
+    body: JSON.stringify({ computer: COMPUTER, version: VERSION, started_at: startedAt, keyless: keyless.startsWith('ok') ? 'ok' : keyless, jobs, record: lastWitnessed() ?? undefined }),
   }).catch(() => null);
 }
 

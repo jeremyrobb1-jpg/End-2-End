@@ -95,6 +95,18 @@ node end2end-runner-service.mjs serve           # stays running and follows the 
 - **What end2end hears.** The run summary (now with how it was started, the model, and token counts), and a check-in once a minute listing job names and next run times. When a source fails, end2end gets the source name and an error code; the folder path and the database's own message stay on the machine. When Claude gives up, its reason stays on the machine.
 - **What it does not do yet.** Sign-in was tested against stand-ins for Microsoft and Anthropic (`tests/fake-keyless.ts`), never the real services. Only Claude is supported for unattended runs. A failed run is not retried. There is no Windows service installer: start `serve` from Task Scheduler or systemd. Keyless sign-in from a machine outside Azure is undocumented by Anthropic and untested here.
 
+## The record as evidence
+
+The activity record was append-only by rule: no policy allows an update or a delete, and triggers reject both. That stops the application. It does not stop someone holding the database owner's password, which includes whoever operates end2end. Migration 012 makes the record tamper-evident instead of only rule-protected.
+
+- **The chain.** Every event carries `seq`, `prev_hash` and `hash`. The hash is the SHA-256 of one line of text (`app.audit_line`) that begins with the previous event's hash, so changing, removing or inserting any event breaks every hash after it. A database trigger does the chaining, under a per-organization lock, so no code path can skip it or choose its own place. `app.audit_verify()` recomputes the chain and reports the first broken event; the Activity page shows the result.
+- **Seals.** A seal is a small JSON file: the newest hash, how many events stand behind it, and when. An admin or maintainer downloads one from the Activity page ("Take a seal") and keeps it outside end2end. "Check a seal" says whether the record still holds, unchanged, everything that seal covered. A record rebuilt from scratch is consistent with itself, and still cannot match a seal taken earlier.
+- **The machine as witness.** The unattended runner takes a seal once a day and keeps it in `<END2END_HOME>/record/seals.jsonl`, on the company's side. Before each new seal it asks end2end what hash it now holds for the event sealed last time and compares the two itself (`runner/src/witness.ts`). A mismatch is logged on the machine, shown on Activity and Runs, and written to the record once. `node end2end-runner-service.mjs seals` runs the check on demand.
+- **Evidence pack.** An admin downloads a zip with `events.csv`, `chain.jsonl` (each event's exact hashed text and hash), `seal.json`, a README and `verify.py`, a short script with no dependencies that checks the whole chain offline. The download is itself recorded, and the pack contains that event.
+- **What this does not do.** Events added after the newest seal could still be rewritten without a seal noticing, so the protection is as fresh as the last seal; the daily machine seal bounds that to a day. A seal proves that history was changed, not what it said before; an earlier evidence pack does that. Nothing here has been reviewed by an outside auditor.
+
+Tests: `tests/record.test.ts`, and the last three tests in `tests/unattended.test.ts`, which edit and rebuild history the way a rogue operator with the owner's password would.
+
 ## Run locally
 
 ```
