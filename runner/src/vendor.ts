@@ -4,7 +4,7 @@
 // own. Nothing long-lived is stored here, in end2end, or anywhere else.
 import { readFileSync } from 'node:fs';
 import { api } from './auth.js';
-import { Refused } from './store.js';
+import { Refused, needsAPerson } from './store.js';
 
 export type Vendor = 'anthropic' | 'openai';
 /** What people call each one. */
@@ -34,7 +34,7 @@ export class KeylessRefused extends Refused {}
 /** The IDs an admin entered in end2end. They are identifiers; none of them opens anything by itself. */
 export async function keylessSettings(vendor: Vendor = 'anthropic'): Promise<Keyless> {
   const res = await api(vendor === 'openai' ? '/runner/vendor?vendor=openai' : '/runner/vendor');
-  if (res.status === 404) throw new KeylessRefused(`Keyless sign-in${vendor === 'openai' ? ' to ChatGPT' : ''} is not set up yet. An admin fills it in on end2end under Admin settings, Vendors.`);
+  if (res.status === 404) throw needsAPerson(new KeylessRefused(`Keyless sign-in${vendor === 'openai' ? ' to ChatGPT' : ''} is not set up yet. An admin fills it in on end2end under Admin settings, Vendors.`));
   if (!res.ok) throw new Refused(`end2end answered ${res.status} when asked for the keyless settings.`);
   return { vendor, ...((await res.json()) as Omit<Keyless, 'vendor'>) };
 }

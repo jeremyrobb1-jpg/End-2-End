@@ -94,6 +94,19 @@ export function JobHealth({ checks }: { checks: JobCheck[] }) {
 
 const seconds = (ms: number) => (ms < 1000 ? 'under 1 s' : ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
+/** Where a scheduled run stands among its tries. Says nothing for a run that only ever gets one. */
+function tryNote(r: JobRun): { text: string; pending: boolean } | null {
+  if (!r.tries || r.tries <= 1) return null;
+  if (r.status === 'succeeded') return r.attempt > 1 ? { text: `On try ${r.attempt} of ${r.tries}`, pending: false } : null;
+  const which = `Try ${r.attempt} of ${r.tries}.`;
+  if (!r.retry_at) return { text: `${which} ${r.attempt >= r.tries ? 'No more tries.' : 'Not tried again.'}`, pending: false };
+  if (r.retried) return { text: `${which} Tried again ${formatWhen(r.retry_at)}.`, pending: false };
+  // A try that is more than a few minutes late has not been reported: say that, not that it is still coming.
+  return new Date(r.retry_at).getTime() > Date.now() - 5 * 60_000
+    ? { text: `${which} Trying again ${formatWhen(r.retry_at)}.`, pending: true }
+    : { text: `${which} Was to be tried again ${formatWhen(r.retry_at)}. No later try has been reported.`, pending: false };
+}
+
 export function RunsTable({ runs, showSkill }: { runs: JobRun[]; showSkill: boolean }) {
   return (
     <table className="table">
@@ -130,8 +143,9 @@ export function RunsTable({ runs, showSkill }: { runs: JobRun[]; showSkill: bool
                 <span className="sub">Matched the approved files</span>
               )}
             </td>
-            <td className={r.status === 'succeeded' ? 'pass' : 'fail'}>
-              {r.status === 'succeeded' ? 'Succeeded' : 'Failed'}
+            <td className={r.status === 'succeeded' ? 'pass' : tryNote(r)?.pending ? 'waiting' : 'fail'}>
+              {r.status === 'succeeded' ? 'Succeeded' : tryNote(r)?.pending ? 'Failed, trying again' : 'Failed'}
+              {tryNote(r) ? <span className="sub">{tryNote(r)!.text}</span> : null}
               {r.error ? <span className="sub">{r.error}</span> : null}
               {r.outputs.length > 0 ? <span className="sub">Made {r.outputs.join(', ')}</span> : null}
               <Told list={r.notified} />
@@ -246,7 +260,12 @@ export function RunnerMachines({ machines, onChanged }: { machines: RunnerMachin
                             <span className={`sub ${j.running ? 'waiting' : overdue ? 'fail' : ''}`}>
                               {j.running ? 'Running now' : j.next_run_at ? `${overdue ? 'Overdue since' : 'Next run'} ${formatWhen(j.next_run_at)}` : 'No next run'}
                             </span>
-                            {j.last_status ? <span className={`sub ${j.last_status === 'succeeded' ? '' : 'fail'}`}>Last run {j.last_status === 'succeeded' ? 'succeeded' : 'failed'}{j.last_run_at ? `, ${formatWhen(j.last_run_at)}` : ''}</span> : null}
+                            {j.last_status ? <span className={`sub ${j.last_status === 'succeeded' ? '' : j.retry ? 'waiting' : 'fail'}`}>Last run {j.last_status === 'succeeded' ? 'succeeded' : 'failed'}{j.last_run_at ? `, ${formatWhen(j.last_run_at)}` : ''}</span> : null}
+                            {j.retry && !j.running ? (
+                              <span className="sub waiting">
+                                Trying again {formatWhen(j.retry.at)} (try {j.retry.attempt} of {j.retry.of})
+                              </span>
+                            ) : null}
                             {(() => {
                               const st = changeState(j, savedFor(m.computer, j.name));
                               return st ? (

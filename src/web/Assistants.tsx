@@ -382,6 +382,15 @@ export function Assistants({ me }: { me: Me }) {
               </td>
             </tr>
             <tr>
+              <td>When a run fails</td>
+              <td>
+                A scheduled run that fails is tried again by itself: two more times, 15 minutes apart. Change that per job with{' '}
+                <code>"retry": {'{'} "times": 3, "wait_minutes": 30 {'}'}</code> in the job file, or on the Runs page. People are told when a try
+                succeeds or when the tries run out, not after each one. A failure that waiting cannot fix, such as a skill the machine may no longer
+                run, is not tried again.
+              </td>
+            </tr>
+            <tr>
               <td>Leave it running</td>
               <td>
                 Start <code>node end2end-runner-service.mjs serve</code> when the machine starts. Each run, and the machine itself, appears under{' '}

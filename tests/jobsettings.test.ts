@@ -123,7 +123,7 @@ test('the machine reports every job, scheduled or not, with what the website may
   const j = await machineJob();
   assert.equal(j.schedule, 'No schedule: runs only when asked');
   assert.equal(j.next_run_at, null);
-  assert.deepEqual(j.settings, { schedule: null, paused: false, check: 'weekly', vendor: 'anthropic', may: { schedule: true, recipients: 'message' }, web_rev: 0, web_refused: [], tell: [] });
+  assert.deepEqual(j.settings, { schedule: null, paused: false, check: 'weekly', retry: { times: 2, wait_minutes: 15 }, vendor: 'anthropic', may: { schedule: true, recipients: 'message' }, web_rev: 0, web_refused: [], tell: [] });
 });
 
 test('only an admin or maintainer changes a job, and a mistake is caught before it travels', async () => {

@@ -4133,3 +4133,8 @@ td .findings {
 .job-form fieldset:disabled input:disabled {
   opacity: 1;
 }
+
+.grid-fields .hint.wide {
+  grid-column: 1 / -1;
+  margin: -8px 0 0;
+}

@@ -63,6 +63,23 @@ interface TellEntry {
   attach: boolean;
 }
 
+export interface Retry {
+  times: number;
+  wait_minutes: number;
+}
+
+/** What a job does after a failed scheduled run. Null means "leave it as the machine has it". */
+export function validateRetry(input: unknown): Retry | null {
+  if (input === null || input === undefined) return null;
+  const r = input as Record<string, unknown>;
+  if (typeof input !== 'object' || !Number.isInteger(r.times) || (r.times as number) < 0 || (r.times as number) > 5) throw new InputError('Choose from 0 to 5 more tries after a failed run.');
+  if (!Number.isInteger(r.wait_minutes) || (r.wait_minutes as number) < 1 || (r.wait_minutes as number) > 720) throw new InputError('The wait between tries is from 1 to 720 minutes.');
+  return { times: r.times as number, wait_minutes: r.wait_minutes as number };
+}
+
+export const describeRetry = (r: Retry | null) =>
+  !r ? 'as before' : r.times === 0 ? 'not tried again' : `tried ${r.times === 1 ? 'once more' : `${r.times} more times`}, ${r.wait_minutes} ${r.wait_minutes === 1 ? 'minute' : 'minutes'} apart`;
+
 async function cleanTell(db: Db, input: unknown): Promise<TellEntry[]> {
   if (input !== undefined && !Array.isArray(input)) throw new InputError('The list of people to tell is not valid.');
   const out: TellEntry[] = [];
@@ -100,21 +117,22 @@ export async function saveJobSettings(db: Db, ctx: { orgId: string; userId: stri
   const schedule = input.schedule === null || input.schedule === undefined ? null : validateSchedule(input.schedule);
   const paused = input.paused === true;
   const check = input.check === 'daily' || input.check === 'weekly' || input.check === 'monthly' ? input.check : null;
+  const retry = validateRetry(input.retry);
   const tell = await cleanTell(db, input.tell);
   const saved = (
     await db.query<{ rev: number }>(
-      `insert into job_settings (org_id, computer, job_name, schedule, paused, check_every, tell, updated_by)
-       values ($1, $2, $3, $4, $5, $6, $7, $8)
+      `insert into job_settings (org_id, computer, job_name, schedule, paused, check_every, tell, updated_by, retry)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        on conflict (org_id, computer, job_name) do update set schedule = excluded.schedule, paused = excluded.paused, check_every = excluded.check_every,
-         tell = excluded.tell, rev = job_settings.rev + 1, updated_by = excluded.updated_by, updated_at = now()
+         tell = excluded.tell, retry = excluded.retry, rev = job_settings.rev + 1, updated_by = excluded.updated_by, updated_at = now()
        returning rev`,
-      [ctx.orgId, computer, job, schedule ? JSON.stringify(schedule) : null, paused, check, JSON.stringify(tell), ctx.userId],
+      [ctx.orgId, computer, job, schedule ? JSON.stringify(schedule) : null, paused, check, JSON.stringify(tell), ctx.userId, retry ? JSON.stringify(retry) : null],
     )
   ).rows[0]!;
   const told = await names(db, tell);
   await audit(db, {
     orgId: ctx.orgId, actorUserId: ctx.userId, action: 'job.settings_changed', targetType: 'job', targetId: job, source: 'web',
-    detail: { job, computer, runs: describeSchedule(schedule, paused), checked: check ? `every ${check === 'daily' ? 'day' : check === 'weekly' ? 'week' : 'month'}` : 'as before', tells: told.length ? told.join(', ') : 'nobody from the website', change: saved.rev },
+    detail: { job, computer, runs: describeSchedule(schedule, paused), checked: check ? `every ${check === 'daily' ? 'day' : check === 'weekly' ? 'week' : 'month'}` : 'as before', ...(retry ? { after_a_failed_run: describeRetry(retry) } : {}), tells: told.length ? told.join(', ') : 'nobody from the website', change: saved.rev },
   });
   return { rev: saved.rev };
 }
@@ -122,8 +140,8 @@ export async function saveJobSettings(db: Db, ctx: { orgId: string; userId: stri
 /** For the website: every change on file, with the people and groups by name. */
 export async function listJobSettings(db: Db) {
   const rows = (
-    await db.query<{ computer: string; job_name: string; schedule: Schedule | null; paused: boolean; check_every: string | null; tell: TellEntry[]; rev: number; updated_at: Date; updated_by: string | null }>(
-      `select s.computer, s.job_name, s.schedule, s.paused, s.check_every, s.tell, s.rev, s.updated_at, u.display_name as updated_by
+    await db.query<{ computer: string; job_name: string; schedule: Schedule | null; paused: boolean; check_every: string | null; retry: Retry | null; tell: TellEntry[]; rev: number; updated_at: Date; updated_by: string | null }>(
+      `select s.computer, s.job_name, s.schedule, s.paused, s.check_every, s.retry, s.tell, s.rev, s.updated_at, u.display_name as updated_by
          from job_settings s left join users u on u.id = s.updated_by order by s.computer, s.job_name`,
     )
   ).rows;
@@ -136,8 +154,8 @@ export async function listJobSettings(db: Db) {
  */
 export async function settingsForRunner(db: Db, computer: string) {
   const rows = (
-    await db.query<{ job_name: string; schedule: Schedule | null; paused: boolean; check_every: string | null; tell: TellEntry[]; rev: number }>(
-      'select job_name, schedule, paused, check_every, tell, rev from job_settings where computer = $1 order by job_name',
+    await db.query<{ job_name: string; schedule: Schedule | null; paused: boolean; check_every: string | null; retry: Retry | null; tell: TellEntry[]; rev: number }>(
+      'select job_name, schedule, paused, check_every, retry, tell, rev from job_settings where computer = $1 order by job_name',
       [computer],
     )
   ).rows;
@@ -155,7 +173,7 @@ export async function settingsForRunner(db: Db, computer: string) {
       ).rows.map((x) => x.email);
       if (to.length) tell.push({ to, on: t.on, attach: t.attach });
     }
-    out.push({ job: r.job_name, rev: r.rev, schedule: r.schedule, paused: r.paused, check: r.check_every, tell });
+    out.push({ job: r.job_name, rev: r.rev, schedule: r.schedule, paused: r.paused, check: r.check_every, retry: r.retry, tell });
   }
   return out;
 }

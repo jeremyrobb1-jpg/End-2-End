@@ -13,6 +13,7 @@ export interface SavedSetting {
   schedule: NonNullable<Job['settings']>['schedule'];
   paused: boolean;
   check_every: 'daily' | 'weekly' | 'monthly' | null;
+  retry: { times: number; wait_minutes: number } | null;
   tell: { team_id?: string; user_id?: string; on: Event[]; attach: boolean }[];
   rev: number;
   updated_at: string;
@@ -49,6 +50,10 @@ export function JobSettingsForm({ machine, job, saved, onDone }: { machine: Runn
   const [period, setPeriod] = useState(start?.period ?? 'previous_month');
   const [paused, setPaused] = useState(onItsWay ? onItsWay.paused : s.paused);
   const [check, setCheck] = useState<'daily' | 'weekly' | 'monthly'>(onItsWay?.check_every ?? s.check);
+  // A runner that does not say what it does after a failed run is too old to try again, so the choice is not offered.
+  const startRetry = onItsWay?.retry ?? s.retry;
+  const [times, setTimes] = useState(startRetry?.times ?? 2);
+  const [wait, setWait] = useState(startRetry?.wait_minutes ?? 15);
   const [tell, setTell] = useState(saved?.tell ?? []);
   const [find, setFind] = useState('');
   const [busy, setBusy] = useState(false);
@@ -74,7 +79,7 @@ export function JobSettingsForm({ machine, job, saved, onDone }: { machine: Runn
     setError('');
     try {
       await sendForJson('PUT', '/api/job-settings', {
-        computer: machine.computer, job: job.name, paused, check,
+        computer: machine.computer, job: job.name, paused, check, ...(s.retry ? { retry: { times, wait_minutes: wait } } : {}),
         schedule: has ? { cadence, time, timezone, period, ...(cadence === 'weekly' ? { weekday } : {}), ...(cadence === 'monthly' ? { day } : {}) } : null,
         tell,
       });
@@ -154,6 +159,27 @@ export function JobSettingsForm({ machine, job, saved, onDone }: { machine: Runn
               <option value="none">No particular month</option>
             </select>
           </div>
+          {s.retry ? (
+            <>
+              <div className="field">
+                <label htmlFor="js-retry">If a run fails</label>
+                <select id="js-retry" value={times} onChange={(e) => setTimes(Number(e.currentTarget.value))}>
+                  <option value={0}>Do not try again</option>
+                  <option value={1}>Try once more</option>
+                  {[2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>
+                      Try {n} more times
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="js-wait">Minutes between tries</label>
+                <input id="js-wait" type="number" min={1} max={720} value={wait} onChange={(e) => setWait(Number(e.currentTarget.value))} disabled={times === 0} required />
+              </div>
+              <p className="hint wide">People are told when a try succeeds or the tries run out, not after each one.</p>
+            </>
+          ) : null}
           <label className="check-line">
             <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.currentTarget.checked)} /> Paused: keep the schedule, but do not start by itself
           </label>

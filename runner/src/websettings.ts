@@ -7,6 +7,7 @@ import { api } from './auth.js';
 import { jobFolder } from './baseline.js';
 import { type Job, listJobs } from './jobs.js';
 import type { Channel, NotifyEvent } from './notify.js';
+import { retryPolicy, validateRetry } from './retry.js';
 import { type Schedule, validateSchedule } from './schedule.js';
 import { Refused, dir, readJson, writeJson } from './store.js';
 
@@ -16,6 +17,8 @@ export interface WebSetting {
   schedule: unknown;
   paused: boolean;
   check: string | null;
+  /** What happens after a failed run. Absent or null: as the job file has it. */
+  retry?: { times: number; wait_minutes: number } | null;
   tell: { to: string[]; on: NotifyEvent[]; attach: boolean }[];
 }
 
@@ -51,7 +54,9 @@ const shape = (x: unknown): string => {
 function asksForAnotherSchedule(s: WebSetting, job: Job): boolean {
   if (shape(s.schedule) !== shape(job.schedule)) return true;
   if (Boolean(s.paused) !== (job.paused === true)) return true;
-  return (s.check === 'daily' || s.check === 'weekly' || s.check === 'monthly') && s.check !== (job.check ?? 'weekly');
+  if ((s.check === 'daily' || s.check === 'weekly' || s.check === 'monthly') && s.check !== (job.check ?? 'weekly')) return true;
+  const now = retryPolicy(job);
+  return Boolean(s.retry) && (Number(s.retry!.times) !== now.times || Number(s.retry!.wait_minutes) !== now.wait_minutes);
 }
 
 /** Ask end2end for changes and apply the new ones. Never throws: a machine that cannot reach end2end carries on as it was. */
@@ -90,6 +95,13 @@ export async function applyWebSettings(say: (line: string) => void = () => {}): 
       if (s.paused) next.paused = true;
       else delete next.paused;
       if (s.check === 'daily' || s.check === 'weekly' || s.check === 'monthly') next.check = s.check;
+      if (s.retry) {
+        try {
+          next.retry = validateRetry(s.retry);
+        } catch (err) {
+          refused.push(`What happens after a failed run was not taken: ${(err as Error).message}`);
+        }
+      }
     } else if (asksForAnotherSchedule(s, job)) {
       // A change that leaves the schedule as the file has it (new recipients, say) is not a refusal.
       refused.push('The schedule is locked in the job file on this machine.');

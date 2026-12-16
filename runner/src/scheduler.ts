@@ -2,7 +2,9 @@
 // tells end2end the machine is alive. Kept apart from the command line so it
 // can be driven directly.
 import { api } from './auth.js';
-import { type Job, listJobs } from './jobs.js';
+import { type Job, listJobs, reportFailedStart } from './jobs.js';
+import { machine, notify } from './notify.js';
+import { type Attempt, type Pending, clearRetry, pendingRetry, retryPolicy } from './retry.js';
 import { describeSchedule, nextAfter, periodFor, saveScheduleState, scheduleState } from './schedule.js';
 import { COMPUTER, Refused } from './store.js';
 import { runUnattended } from './unattended.js';
@@ -59,8 +61,10 @@ export async function checkIn() {
     return {
       name: job.name, skill: job.skill, schedule: job.schedule ? `${describeSchedule(job.schedule)}${job.paused ? ' (paused)' : ''}` : 'No schedule: runs only when asked',
       next_run_at: state && !job.paused ? state.next_run_at : null, last_run_at: state?.last_run_at ?? null, last_status: state?.last_status ?? null, running: running === job.name,
+      // A failed run that is waiting for another try: which try, and when. The reason stays here.
+      retry: job.schedule && !job.paused ? ((p) => (p ? { attempt: p.attempt, of: p.of, at: p.at } : null))(pendingRetry(job.name)) : null,
       settings: {
-        schedule: job.schedule ?? null, paused: job.paused === true, check: job.check ?? 'weekly', vendor: job.vendor ?? 'anthropic', may: allowed(job),
+        schedule: job.schedule ?? null, paused: job.paused === true, check: job.check ?? 'weekly', retry: retryPolicy(job), vendor: job.vendor ?? 'anthropic', may: allowed(job),
         web_rev: web?.rev ?? 0, web_refused: web?.refused ?? [],
         tell: [
           ...(job.notify ?? []).map((c) => ({ via: 'machine', kind: c.kind, on: c.on ?? ['success', 'failure', 'flag'], ...(c.kind === 'email' ? { people: c.to.length, attach: c.attach === true } : {}) })),
@@ -75,21 +79,53 @@ export async function checkIn() {
   }).catch(() => null);
 }
 
-/** Run whatever is due, one job at a time. A run missed while the machine was off is made up once. */
+/** A failed run was waiting for another try that will now not happen. Its failure message was held back, so it goes out now. */
+async function dropRetry(job: Job, pending: Pending, why: string) {
+  clearRetry(job.name);
+  say(`${job.name}: the try that was waiting${pending.period ? ` for ${pending.period}` : ''} will not happen: ${why}`);
+  if (!job.notify?.length && !job.notify_web?.length) return;
+  await notify(job, {
+    event: 'failure', title: `${job.name}: failed${pending.period ? ` for ${pending.period}` : ''}`, files: [],
+    facts: [['Result', 'Failed'], ['Reason', pending.reason || 'No reason was given.'], ['Tries', `${pending.attempt - 1} of ${pending.of}. Not tried again: ${why}.`], machine()], lines: ['Nothing was delivered.'],
+  }).catch(() => []);
+}
+
+/**
+ * Run whatever is due, one job at a time. A run missed while the machine was off is made up once.
+ * A scheduled run that failed is tried again after a wait, as many times as the job allows.
+ */
 export async function tick(now = new Date()) {
+  // A try that is waiting belongs to a schedule. With the schedule gone or changed it will not happen, and people are told.
+  for (const job of listJobs()) {
+    const pending = pendingRetry(job.name);
+    if (!pending) continue;
+    if (!job.schedule) await dropRetry(job, pending, 'the job no longer has a schedule');
+    else if (pending.key !== JSON.stringify(job.schedule)) await dropRetry(job, pending, 'the schedule was changed');
+  }
   for (const { job, state } of scheduled(now)) {
     const due = new Date(state.next_run_at);
-    if (due.getTime() > now.getTime()) continue;
-    const period = periodFor(job.schedule, due);
-    const late = Math.round((now.getTime() - due.getTime()) / 60_000);
+    const isDue = due.getTime() <= now.getTime();
+    let pending = pendingRetry(job.name);
+    if (pending && isDue) {
+      await dropRetry(job, pending, 'the next scheduled run is due');
+      pending = null;
+    }
+    if (!isDue && !(pending && new Date(pending.at).getTime() <= now.getTime())) continue;
+    const policy = retryPolicy(job);
+    const period = pending ? pending.period : periodFor(job.schedule, due);
+    // If the job now allows fewer tries than when the first one failed, the try that is waiting is the last.
+    const attempt: Attempt = pending
+      ? { n: pending.attempt, of: Math.max(pending.attempt, Math.min(pending.of, 1 + policy.times)), wait_minutes: policy.wait_minutes, before: state.next_run_at, key: state.key }
+      : { n: 1, of: 1 + policy.times, wait_minutes: policy.wait_minutes, before: nextAfter(job.schedule, now).toISOString(), key: state.key };
+    const late = pending ? 0 : Math.round((now.getTime() - due.getTime()) / 60_000);
     const howLate = late >= 2880 ? `${Math.round(late / 1440)} days` : late >= 120 ? `${Math.round(late / 60)} hours` : `${late} minutes`;
-    say(`${job.name}: starting${period ? ` for ${period}` : ''}${late > 5 ? ` (${howLate} late: this machine was not running at the scheduled time)` : ''}`);
+    say(`${job.name}: starting${period ? ` for ${period}` : ''}${attempt.n > 1 ? ` (try ${attempt.n} of ${attempt.of})` : ''}${late > 5 ? ` (${howLate} late: this machine was not running at the scheduled time)` : ''}`);
     running = job.name;
     await checkIn();
     let status: 'succeeded' | 'failed' = 'failed';
     let reason = '';
     try {
-      const out = await runUnattended(job.name, period, 'schedule');
+      const out = await runUnattended(job.name, period, 'schedule', undefined, attempt);
       status = out.status;
       reason = out.reason ?? '';
       say(`${job.name}: ${out.status}${out.delivered.length ? `, delivered ${out.delivered.join(', ')}` : ''}${reason ? `: ${reason}` : ''} (${out.turns} steps, ${out.tokens_in + out.tokens_out} tokens)`);
@@ -97,13 +133,17 @@ export async function tick(now = new Date()) {
     } catch (err) {
       reason = (err as Error).message;
       say(`${job.name}: failed: ${reason}`);
+      // Something broke outside the run's own handling. It still counts as a failed try.
+      await reportFailedStart(job.name, period, reason, { trigger: 'schedule', attempt }).catch(() => false);
     }
     running = null;
-    // The next time is counted from now, so a long outage is made up once, not once per missed day.
-    saveScheduleState(job.name, { ...state, next_run_at: nextAfter(job.schedule, new Date()).toISOString(), last_run_at: new Date().toISOString(), last_status: status, ...(reason ? { last_reason: reason } : {}) });
+    const again = status === 'failed' ? pendingRetry(job.name) : null;
+    if (again) say(`${job.name}: will try again at ${again.at} (try ${again.attempt} of ${again.of})`);
+    else if (status === 'failed' && attempt.of > 1) say(`${job.name}: not tried again${attempt.n >= attempt.of ? `: that was try ${attempt.n} of ${attempt.of}` : ''}`);
+    // The next time is counted from now, so a long outage is made up once, not once per missed day. A retry leaves the schedule where it was.
+    saveScheduleState(job.name, { ...state, ...(pending ? {} : { next_run_at: nextAfter(job.schedule, new Date()).toISOString() }), last_run_at: new Date().toISOString(), last_status: status, ...(reason ? { last_reason: reason } : {}) });
     if (status === 'succeeded') keyless = 'ok';
     else if (/identity|sign-in|Keyless/i.test(reason)) keyless = reason;
     await checkIn();
   }
 }
-

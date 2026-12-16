@@ -124,6 +124,9 @@ const when = (v: unknown) => {
   return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
 };
 
+const small = (v: unknown, min: number, max: number, otherwise: number) => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : otherwise);
+const retryReported = (r: Record<string, unknown>) => ({ times: small(r.times, 0, 5, 0), wait_minutes: small(r.wait_minutes, 1, 720, 15) });
+
 /** What a machine says about one job, so the website can show and change it. Kept to known fields, names and counts. */
 function jobSettingsReported(s: Record<string, unknown>) {
   const may = (s.may ?? {}) as Record<string, unknown>;
@@ -134,6 +137,8 @@ function jobSettingsReported(s: Record<string, unknown>) {
       : null,
     paused: s.paused === true,
     check: s.check === 'daily' || s.check === 'monthly' ? s.check : 'weekly',
+    // What the job does after a failed run. A runner too old to say tries nothing again.
+    ...(s.retry && typeof s.retry === 'object' ? { retry: retryReported(s.retry as Record<string, unknown>) } : {}),
     vendor: s.vendor === 'openai' ? 'openai' : 'anthropic',
     may: { schedule: may.schedule !== false, recipients: may.recipients === 'files' ? 'files' : may.recipients === false ? false : 'message' },
     web_rev: Number.isInteger(s.web_rev) ? (s.web_rev as number) : 0,
@@ -160,6 +165,10 @@ export async function heartbeat(db: Db, ctx: { orgId: string; userId: string; co
       next_run_at: when(o.next_run_at), last_run_at: when(o.last_run_at),
       last_status: o.last_status === 'succeeded' || o.last_status === 'failed' ? o.last_status : null,
       running: o.running === true,
+      // A failed run waiting for another try: which try, out of how many, and when.
+      ...(o.retry && typeof o.retry === 'object' && when((o.retry as Record<string, unknown>).at)
+        ? { retry: { attempt: small((o.retry as Record<string, unknown>).attempt, 2, 20, 2), of: small((o.retry as Record<string, unknown>).of, 2, 20, 2), at: when((o.retry as Record<string, unknown>).at) } }
+        : {}),
       ...(o.settings && typeof o.settings === 'object' ? { settings: jobSettingsReported(o.settings as Record<string, unknown>) } : {}),
     };
   }).filter((j) => j.name);

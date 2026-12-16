@@ -110,6 +110,12 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
 
   // What was different from the job's last good run. Short sentences with counts; the run went ahead regardless.
   const flags = cleanFindings(body.flags, 12);
+  // Which try of a scheduled run this was, and when the next one starts if this one failed and another follows.
+  const whole = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 20 ? v : 1);
+  const attempt = whole(body.attempt);
+  const tries = Math.max(attempt, whole(body.tries));
+  const retryDate = status === 'failed' && typeof body.retry_at === 'string' ? new Date(body.retry_at) : null;
+  const retryAt = retryDate && !Number.isNaN(retryDate.getTime()) && attempt < tries ? retryDate.toISOString() : null;
 
   const skill = (await db.query<{ id: string }>('select id from skills where name = $1', [skillName])).rows[0];
   let matches = false;
@@ -119,11 +125,12 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
   }
   const row = await db.query<{ id: string }>(
     `insert into job_runs (org_id, user_id, skill_id, skill_name, skill_version, fingerprint, matches_published, job_name, period, status,
-                           started_at, duration_ms, computer, sources, outputs, error, trigger, model, tokens_in, tokens_out, flags, notified)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) returning id`,
+                           started_at, duration_ms, computer, sources, outputs, error, trigger, model, tokens_in, tokens_out, flags, notified,
+                           attempt, tries, retry_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25) returning id`,
     [ctx.orgId, ctx.userId, skill?.id ?? null, skillName, version, fingerprint, matches, jobName, period, status, started.toISOString(), Math.round(duration),
      short(body.computer, 80), JSON.stringify(sources), JSON.stringify(outputs), status === 'failed' ? short(body.error, 500) || 'No reason was given.' : null,
-     trigger, model, count(body.tokens_in), count(body.tokens_out), JSON.stringify(flags), JSON.stringify(cleanNotified(body.notified))],
+     trigger, model, count(body.tokens_in), count(body.tokens_out), JSON.stringify(flags), JSON.stringify(cleanNotified(body.notified)), attempt, tries, retryAt],
   );
   await audit(db, {
     orgId: ctx.orgId,
@@ -132,7 +139,8 @@ export async function reportRun(db: Db, ctx: { orgId: string; userId: string }, 
     targetType: 'skill',
     targetId: skill?.id,
     source: 'runner',
-    detail: { job: jobName, skill: skillName, version, ...(period ? { period } : {}), ...(trigger === 'schedule' ? { started: 'on a schedule' } : {}), ...(matches ? {} : { warning: 'skill files did not match the approved version' }), ...(flags.some((f) => f.level === 'flag') ? { to_look_at: flags.filter((f) => f.level === 'flag').length } : {}) },
+    detail: { job: jobName, skill: skillName, version, ...(period ? { period } : {}), ...(trigger === 'schedule' ? { started: 'on a schedule' } : {}), ...(matches ? {} : { warning: 'skill files did not match the approved version' }), ...(flags.some((f) => f.level === 'flag') ? { to_look_at: flags.filter((f) => f.level === 'flag').length } : {}),
+      ...(tries > 1 ? { try: `${attempt} of ${tries}`, ...(status === 'failed' ? { next: retryAt ? 'will try again' : 'not tried again' } : {}) } : {}) },
   });
   // A run that finished with a skill its person may not run means a copy was used after access was taken away. Say so.
   if (skill && status === 'succeeded' && !(await canRun(db, skill.id, ctx.userId))) {
@@ -145,6 +153,12 @@ export async function listRuns(db: Db, skillId?: string) {
   const r = await db.query(
     `select r.id, r.skill_id, r.skill_name, r.skill_version, r.matches_published, r.job_name, r.period, r.status, r.started_at, r.duration_ms,
             r.computer, r.sources, r.outputs, r.error, r.trigger, r.model, r.tokens_in, r.tokens_out, r.flags, r.notified, u.display_name as person,
+            r.attempt, r.tries, r.retry_at,
+            -- Whether the try that was promised has been reported since: the job's next scheduled run on that machine is the next try for the same period.
+            (r.retry_at is not null and (select n.attempt = r.attempt + 1 and n.period is not distinct from r.period
+                                           from job_runs n
+                                          where n.job_name = r.job_name and n.computer is not distinct from r.computer and n.trigger = 'schedule' and n.started_at > r.started_at
+                                          order by n.started_at limit 1) is true) as retried,
             (select published_version from skills s where s.id = r.skill_id) as published_version
        from job_runs r left join users u on u.id = r.user_id
       where ($1::uuid is null or r.skill_id = $1)

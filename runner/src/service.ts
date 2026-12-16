@@ -13,6 +13,7 @@ import { VERSION, checkIn, checkKeyless, noteKeyless, say, scheduled, tick } fro
 import { localSkills, syncSkills } from './skills.js';
 import { COMPUTER, HOME, Refused, SERVER, readJson } from './store.js';
 import { runUnattended } from './unattended.js';
+import { describeRetry, pendingRetry, retryPolicy } from './retry.js';
 import { applyWebSettings } from './websettings.js';
 import { keptSeals, sealsFile, witness } from './witness.js';
 
@@ -102,6 +103,10 @@ const HELP = `end2end unattended runner ${VERSION}
   seals               Check end2end's activity record against the seal kept on this machine, and keep a new seal.
   serve               Stay running and follow the schedules. This is what the machine runs all the time.
 
+A scheduled run that fails is tried again by itself: two more times, 15 minutes apart, unless the job file says otherwise
+with "retry": { "times": 0 to 5, "wait_minutes": 1 to 720 }, or "retry": false. People are told when a try succeeds or
+the tries run out, not in between.
+
 Settings (environment variables): END2END_HOME (where files are kept), END2END_URL (your end2end address).`;
 
 async function main() {
@@ -166,12 +171,19 @@ async function main() {
       }
       await syncSkills().catch(() => null);
       const job = saveJob(input);
-      console.log(`Saved ${job.name}.${job.schedule ? ` ${describeSchedule(job.schedule)}. Next run: ${scheduleState(job.name, job.schedule, new Date()).next_run_at}` : ' It has no schedule, so it only runs when asked.'}`);
+      console.log(`Saved ${job.name}.${job.schedule ? ` ${describeSchedule(job.schedule)}. Next run: ${scheduleState(job.name, job.schedule, new Date()).next_run_at}. If a run fails, ${describeRetry(retryPolicy(job))}.` : ' It has no schedule, so it only runs when asked.'}`);
       return;
     }
     case 'jobs': {
       const now = new Date();
-      console.log(JSON.stringify(listJobs().map((j) => ({ name: j.name, skill: j.skill, schedule: j.schedule ? describeSchedule(j.schedule) : 'none', ...(j.schedule ? { next_run_at: scheduleState(j.name, j.schedule, now).next_run_at } : {}) })), null, 2));
+      console.log(JSON.stringify(listJobs().map((j) => {
+        const waiting = pendingRetry(j.name);
+        return {
+          name: j.name, skill: j.skill, schedule: j.schedule ? `${describeSchedule(j.schedule)}${j.paused ? ' (paused)' : ''}` : 'none',
+          ...(j.schedule ? { next_run_at: scheduleState(j.name, j.schedule, now).next_run_at, if_a_run_fails: describeRetry(retryPolicy(j)) } : {}),
+          ...(waiting ? { trying_again: `try ${waiting.attempt} of ${waiting.of} at ${waiting.at}${waiting.period ? `, for ${waiting.period}` : ''}`, last_try_failed_because: waiting.reason } : {}),
+        };
+      }), null, 2));
       return;
     }
     case 'check':

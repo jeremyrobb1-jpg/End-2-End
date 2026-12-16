@@ -57,7 +57,7 @@ export function Privacy() {
         </li>
         <li>
           <strong>Summaries of runs.</strong> For each run of a skill: the job and skill names, the version, the period, row counts, output file
-          names, start time and duration, the name of the machine, the model used and token counts, a short reason if it failed, and short notes on
+          names, start time and duration, the name of the machine, the model used and token counts, a short reason if it failed, which try it was, and short notes on
           what was different from the job's last good run, as counts (for example, how many columns are gone).
         </li>
         <li>

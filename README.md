@@ -142,6 +142,20 @@ When a job finishes, fails, or the health check changes its mind about a job, th
 
 Tests: `tests/notify.test.ts`.
 
+## When a scheduled run fails
+
+A scheduled run that fails is tried again by the machine, with nobody there (`runner/src/retry.ts`, the `tick` in `runner/src/scheduler.ts`, migration 018).
+
+- **The rule.** Two more tries, 15 minutes apart, unless the job says otherwise: `"retry": { "times": 0 to 5, "wait_minutes": 1 to 720 }` in the job file, `"retry": false` for none, or "If a run fails" in the job form on the Runs page.
+- **Each try is its own run.** It reads the data again and starts the skill from the top, for the same period as the first try. end2end shows every try: "Try 1 of 3. Trying again …", then the outcome.
+- **Who is told, and when.** Nobody after a try that will be followed by another. One message when a try succeeds ("Succeeded on try 3 of 3") or when the tries run out ("failed for 2026-11 after 3 tries").
+- **Not tried again.** A failure that waiting cannot fix: the machine is signed out of end2end, keyless sign-in is not set up, or the skill is not published or not allowed for the machine's account. People are told at once. Runs a person starts are never tried again by the machine.
+- **A try that is waiting** is a file (`jobs/<name>/retry.json`), so a restart keeps it. It never runs after the job's next scheduled time. If it will not happen (the schedule was changed or removed, or the next scheduled run came due first), the failure that was held back is sent then. A paused job keeps its waiting try until it is resumed.
+- **What end2end is told.** Which try, out of how many, and when the next one starts. The machine's own wording of the reason stays on the machine, as before.
+- **Limits.** A try costs what a run costs: the data is read again and the AI is asked again. The wait is fixed, not growing. A run that fails because its skill is gone cannot be recorded as a run at end2end (there is no version to record it against); people are told by Teams or email instead.
+
+Tests: `tests/retry.test.ts`.
+
 ## Changing a job from the website
 
 A job is a file on the runner machine. An admin or maintainer can change parts of it on the Runs page, and the machine applies the change at its next check-in (`src/server/jobsettings.ts`, `runner/src/websettings.ts`, migration 017).

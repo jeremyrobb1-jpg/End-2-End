@@ -24,6 +24,7 @@ const load = () => {
 export class NotSignedIn extends Refused {
   constructor() {
     super('This computer is not signed in to end2end. Call sign_in, then ask the person to approve in their browser.');
+    this.final = true;
   }
 }
 

@@ -6,6 +6,7 @@ import { api } from './auth.js';
 import { type Baseline, type Finding, jobFolder, readBaseline, runFindings, writeBaseline } from './baseline.js';
 import { type Channel, type Sent, forReport, machine, notify, validateChannel } from './notify.js';
 import { pythonFor, runPython } from './python.js';
+import { type Attempt, type RetryPolicy, clearRetry, planRetry, triesLine, validateRetry } from './retry.js';
 import { type Schedule, validateSchedule } from './schedule.js';
 import { skillDir, skillMeta, syncSkills, verifySkill } from './skills.js';
 import { type Source, type SourceResult, runSource, validateSource } from './sources.js';
@@ -32,6 +33,8 @@ export interface Job {
   website?: { schedule?: boolean; recipients?: 'message' | 'files' | false };
   /** How often the health check looks at this job between runs. Weekly when not given. */
   check?: 'daily' | 'weekly' | 'monthly';
+  /** What happens when a scheduled run fails. Two more tries, 15 minutes apart, when not given. */
+  retry?: RetryPolicy;
   updated_at: string;
 }
 
@@ -39,6 +42,8 @@ export interface Job {
 export interface RunMeta {
   trigger: 'person' | 'schedule';
   model?: string;
+  /** Which try of a scheduled run this is. Absent when a person started it. */
+  attempt?: Attempt;
 }
 
 interface RunState {
@@ -83,6 +88,7 @@ export function saveJob(input: Record<string, unknown>): Job {
   const schedule = input.schedule === undefined || input.schedule === null ? undefined : validateSchedule(input.schedule);
   const check = input.check === undefined || input.check === null ? undefined : input.check;
   if (check !== undefined && check !== 'daily' && check !== 'weekly' && check !== 'monthly') throw new Refused('check must be daily, weekly or monthly. It says how often the health check looks at this job.');
+  const retry = input.retry === undefined || input.retry === null ? undefined : validateRetry(input.retry);
   // "chatgpt" and "claude" are what people say; the job file may use either those or the companies' names.
   const said = input.vendor === undefined || input.vendor === null ? undefined : String(input.vendor).trim().toLowerCase();
   const vendor: Vendor | undefined = said === undefined ? undefined : said === 'openai' || said === 'chatgpt' ? 'openai' : said === 'anthropic' || said === 'claude' ? 'anthropic' : (() => { throw new Refused('vendor must be claude or chatgpt. It says which AI does the work when the job runs with nobody there.'); })();
@@ -100,7 +106,7 @@ export function saveJob(input: Record<string, unknown>): Job {
   // What the website manages is carried over when the job file is saved again.
   const before = readJson<Job>(jobFile(name));
   const job: Job = {
-    name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), ...(vendor === 'openai' ? { vendor } : {}), ...(check ? { check } : {}),
+    name, skill, description: String(input.description ?? '').trim().slice(0, 400), output_folder: output, sources, ...(schedule ? { schedule } : {}), ...(vendor === 'openai' ? { vendor } : {}), ...(check ? { check } : {}), ...(retry ? { retry } : {}),
     ...(tell.length ? { notify: tell } : {}), ...(website ? { website } : {}), ...(before?.notify_web?.length && website?.recipients !== false ? { notify_web: before.notify_web } : {}), ...(before?.paused ? { paused: true } : {}),
     updated_at: new Date().toISOString(),
   };
@@ -135,7 +141,14 @@ export async function startRun(jobName: string, periodInput?: string | null, met
     if (!(err instanceof Refused)) throw err;
     upToDate = `not checked: ${err.message} Using the copy already on this computer.`;
   }
-  const skill = verifySkill(job.skill);
+  let skill: ReturnType<typeof verifySkill>;
+  try {
+    skill = verifySkill(job.skill);
+  } catch (err) {
+    // With nobody there, a skill that is gone or no longer allowed must not fail in silence.
+    if (err instanceof Refused && meta?.trigger === 'schedule') await reportFailedStart(jobName, period, err.message, meta, err.final, err.reported).catch(() => false);
+    throw err;
+  }
   const started = new Date();
   // Seconds are not enough: two runs started in the same second must not share a folder.
   const base = `${started.toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')}${period ? `-${period}` : ''}`;
@@ -163,7 +176,7 @@ export async function startRun(jobName: string, periodInput?: string | null, met
   } catch (err) {
     writeJson(path.join(root, '.run.json'), state);
     // end2end gets the version of the reason with no folder path and no database message in it.
-    await finishRun(`${job.name}/${stamp}`, { status: 'failed', error: (err as Refused).reported ?? (err as Error).message, local_error: (err as Error).message }).catch(() => {});
+    await finishRun(`${job.name}/${stamp}`, { status: 'failed', error: (err as Refused).reported ?? (err as Error).message, local_error: (err as Error).message, final: (err as Refused).final === true }).catch(() => {});
     throw err;
   }
   writeJson(path.join(root, '.run.json'), state);
@@ -228,7 +241,7 @@ export async function runScript(run: string, script: string, args: unknown[]) {
 }
 
 /** Deliver the outputs, keep what the job should remember, and tell end2end that the run happened. */
-export async function finishRun(run: string, input: { status?: string; outputs?: unknown; save?: unknown; error?: string; local_error?: string; tokens_in?: number; tokens_out?: number }) {
+export async function finishRun(run: string, input: { status?: string; outputs?: unknown; save?: unknown; error?: string; local_error?: string; final?: boolean; tokens_in?: number; tokens_out?: number }) {
   const { root, state, job } = runPaths(run);
   if (state.finished) throw new Refused('This run is already finished.');
   const status = input.status === 'failed' ? 'failed' : 'succeeded';
@@ -272,19 +285,25 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
     writeBaseline(job, baseline);
   }
 
+  // A scheduled run that failed may get another try. If it does, people hear about the outcome of that try, not about this one.
+  const attempt = state.meta?.attempt;
+  const plan = status === 'failed' ? planRetry(job, state.period, attempt, input.final === true, String(input.local_error ?? input.error ?? '')) : { retry_at: null };
+  if (status === 'succeeded' && attempt) clearRetry(job);
+  const tries = triesLine(attempt, plan);
+
   // Tell the people the job names, from this machine. They get the detail; end2end gets only that a message went out.
   const definition = readJson<Job>(jobFile(job));
   const when = state.period ? ` for ${state.period}` : '';
-  const sent: Sent[] = definition?.notify?.length || definition?.notify_web?.length
+  const sent: Sent[] = (definition?.notify?.length || definition?.notify_web?.length) && !plan.retry_at
     ? await notify(definition, status === 'succeeded'
         ? {
             event: 'success', title: `${job}: finished${when}`, files: delivered,
-            facts: [['Result', 'Succeeded'], ['Files', delivered.map((d) => path.basename(d)).join(', ') || 'None'], ['Saved to', definition.output_folder], ['Skill', `${state.skill}, version ${state.skill_version}`], ...(state.meta?.model ? [['Model', state.meta.model] as [string, string]] : []), machine()],
+            facts: [['Result', attempt && attempt.n > 1 ? `Succeeded on try ${attempt.n} of ${attempt.of}` : 'Succeeded'], ['Files', delivered.map((d) => path.basename(d)).join(', ') || 'None'], ['Saved to', definition.output_folder], ['Skill', `${state.skill}, version ${state.skill_version}`], ...(state.meta?.model ? [['Model', state.meta.model] as [string, string]] : []), machine()],
             lines: flags.length ? ['Different from the last good run:', ...flags.map((f) => `- ${f.local ?? f.text}`)] : [],
           }
         : {
-            event: 'failure', title: `${job}: failed${when}`, files: [],
-            facts: [['Result', 'Failed'], ['Reason', String(input.local_error ?? input.error ?? 'No reason was given.').slice(0, 500)], ['Skill', `${state.skill}, version ${state.skill_version}`], machine()],
+            event: 'failure', title: `${job}: failed${when}${attempt && attempt.n > 1 ? ` after ${attempt.n} tries` : ''}`, files: [],
+            facts: [['Result', 'Failed'], ['Reason', String(input.local_error ?? input.error ?? 'No reason was given.').slice(0, 500)], ...(tries ? [['Tries', tries] as [string, string]] : []), ['Skill', `${state.skill}, version ${state.skill_version}`], machine()],
             lines: ['Nothing was delivered.'],
           })
     : [];
@@ -300,6 +319,7 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
     ...(Number.isInteger(input.tokens_in) ? { tokens_in: input.tokens_in } : {}), ...(Number.isInteger(input.tokens_out) ? { tokens_out: input.tokens_out } : {}),
     ...(flags.length ? { flags: flags.map((f) => ({ kind: f.kind, level: f.level, text: f.text })) } : {}),
     ...(sent.length ? { notified: forReport(sent) } : {}),
+    ...(attempt ? { attempt: attempt.n, tries: attempt.of, ...(plan.retry_at ? { retry_at: plan.retry_at } : {}) } : {}),
   };
   let reported = false;
   let matches: boolean | null = null;
@@ -311,26 +331,34 @@ export async function finishRun(run: string, input: { status?: string; outputs?:
     reported = false;
   }
   if (!reported) writeJson(path.join(dir('unsent'), `${run.replace('/', '--')}.json`), report);
-  return { status, delivered, kept_for_next_time: kept, reported_to_end2end: reported, ran_the_approved_version: matches, changed_since_last_good_run: flags.map((f) => f.local ?? f.text), told: sent.map((s) => (s.ok ? `${s.kind}: sent${s.to ? ` to ${s.to}` : ''}` : `${s.kind}: not sent. ${s.error}`)), what_was_reported: report };
+  return { status, delivered, kept_for_next_time: kept, reported_to_end2end: reported, ran_the_approved_version: matches, ...(plan.retry_at ? { trying_again_at: plan.retry_at } : {}), changed_since_last_good_run: flags.map((f) => f.local ?? f.text), told: sent.map((s) => (s.ok ? `${s.kind}: sent${s.to ? ` to ${s.to}` : ''}` : `${s.kind}: not sent. ${s.error}`)), what_was_reported: report };
 }
 
 /** A run that could not even start (no sign-in to the AI vendor, say) is still a failed run, and end2end is told. */
-export async function reportFailedStart(jobName: string, period: string | null, reason: string, meta: RunMeta): Promise<boolean> {
+export async function reportFailedStart(jobName: string, period: string | null, reason: string, meta: RunMeta, final = false, reported?: string): Promise<boolean> {
   const job = getJob(jobName);
+  const attempt = meta.attempt;
+  const plan = planRetry(job.name, period, attempt, final, reason);
+  const tries = triesLine(attempt, plan);
+  // A run that never started is news too, unless another try is on its way.
+  const sent = (job.notify?.length || job.notify_web?.length) && !plan.retry_at
+    ? await notify(job, {
+        event: 'failure', title: `${job.name}: failed${period ? ` for ${period}` : ''}${attempt && attempt.n > 1 ? ` after ${attempt.n} tries` : ''}`, files: [],
+        facts: [['Result', 'Failed before it started'], ['Reason', reason.slice(0, 500)], ...(tries ? [['Tries', tries] as [string, string]] : []), machine()], lines: ['No data was read and nothing was delivered.'],
+      })
+    : [];
   let skill;
   try {
     skill = skillMeta(job.skill);
   } catch {
+    // end2end keeps runs by skill version. With no copy of the skill here there is none to name, so this one is told to people only.
     return false;
   }
-  // A run that never started is news too.
-  const sent = job.notify?.length || job.notify_web?.length
-    ? await notify(job, { event: 'failure', title: `${job.name}: failed${period ? ` for ${period}` : ''}`, files: [], facts: [['Result', 'Failed before it started'], ['Reason', reason.slice(0, 500)], machine()], lines: ['No data was read and nothing was delivered.'] })
-    : [];
   const report = {
     job: job.name, skill: job.skill, skill_version: skill.version, fingerprint: skill.fingerprint, period, status: 'failed', started_at: new Date().toISOString(), duration_ms: 0,
-    computer: COMPUTER, sources: [], outputs: [], error: reason.slice(0, 500), trigger: meta.trigger, ...(meta.model ? { model: meta.model } : {}),
+    computer: COMPUTER, sources: [], outputs: [], error: (reported ?? reason).slice(0, 500), trigger: meta.trigger, ...(meta.model ? { model: meta.model } : {}),
     ...(sent.length ? { notified: forReport(sent) } : {}),
+    ...(attempt ? { attempt: attempt.n, tries: attempt.of, ...(plan.retry_at ? { retry_at: plan.retry_at } : {}) } : {}),
   };
   const res = await api('/runner/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(report) }).catch(() => null);
   if (!res?.ok) writeJson(path.join(dir('unsent'), `${job.name}--failed-start-${Date.now()}.json`), report);

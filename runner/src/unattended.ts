@@ -9,6 +9,7 @@ import { type RunMeta, finishRun, getJob, reportFailedStart, listRunFiles, readR
 import { readSkillFile, verifySkill } from './skills.js';
 import { Refused } from './store.js';
 import { converse } from './model.js';
+import type { Attempt } from './retry.js';
 import { type Keyless, aiName, keylessSettings, vendorToken } from './vendor.js';
 
 const MAX_TURNS = 40;
@@ -60,7 +61,7 @@ export interface UnattendedResult {
 }
 
 /** Run a job with no person. Every way this can end is reported to end2end as a succeeded or failed run. */
-export async function runUnattended(jobName: string, period: string | null, trigger: RunMeta['trigger'], keylessIn?: Keyless): Promise<UnattendedResult> {
+export async function runUnattended(jobName: string, period: string | null, trigger: RunMeta['trigger'], keylessIn?: Keyless, attempt?: Attempt): Promise<UnattendedResult> {
   const job = getJob(jobName);
   const usage = { tokens_in: 0, tokens_out: 0 };
   let turns = 0;
@@ -71,10 +72,10 @@ export async function runUnattended(jobName: string, period: string | null, trig
     await vendorToken(keyless);
   } catch (err) {
     if (!(err instanceof Refused)) throw err;
-    const reported = await reportFailedStart(jobName, period, err.message, { trigger }).catch(() => false);
+    const reported = await reportFailedStart(jobName, period, err.message, { trigger, ...(attempt ? { attempt } : {}) }, err.final).catch(() => false);
     return { run: null, status: 'failed', reason: err.message, delivered: [], reported, turns, ...usage };
   }
-  const meta: RunMeta = { trigger, model: keyless.model };
+  const meta: RunMeta = { trigger, model: keyless.model, ...(attempt ? { attempt } : {}) };
   let started: Awaited<ReturnType<typeof startRun>>;
   try {
     started = await startRun(jobName, period, meta);
@@ -84,10 +85,10 @@ export async function runUnattended(jobName: string, period: string | null, trig
   }
   const run = started.run;
   const log: unknown[] = [];
-  const fail = async (reported: string, local = reported): Promise<UnattendedResult> => {
+  const fail = async (reported: string, local = reported, final = false): Promise<UnattendedResult> => {
     log.push({ ended: 'failed', reason: local });
     writeFileSync(path.join(started.folder, '.unattended-log.json'), JSON.stringify(log, null, 2));
-    const out = await finishRun(run, { status: 'failed', error: reported, local_error: local, ...usage });
+    const out = await finishRun(run, { status: 'failed', error: reported, local_error: local, final, ...usage });
     return { run, status: 'failed', reason: local, delivered: [], reported: out.reported_to_end2end, turns, ...usage };
   };
 
@@ -159,6 +160,6 @@ export async function runUnattended(jobName: string, period: string | null, trig
     return await fail(`The run was stopped after ${MAX_TURNS} steps without finishing.`);
   } catch (err) {
     const message = err instanceof Refused ? err.message : `Something went wrong inside the runner: ${(err as Error).message}`;
-    return await fail(message.slice(0, 500));
+    return await fail(message.slice(0, 500), undefined, err instanceof Refused && err.final);
   }
 }

@@ -281,6 +281,12 @@ export interface JobRun {
   tokens_out: number | null;
   flags: Finding[];
   notified: Notice[];
+  /** Which try of a scheduled run this was, out of how many. 1 of 1 for a run a person started. */
+  attempt: number;
+  tries: number;
+  /** When the machine said it would try again after this failure, and whether that try has been reported since. */
+  retry_at: string | null;
+  retried: boolean;
 }
 
 /** That the runner machine told people, by which road and to how many. end2end holds no addresses. */
@@ -344,11 +350,15 @@ export interface RunnerMachine {
   record_seq: string | null;
   jobs: {
     name: string; skill: string; schedule: string; next_run_at: string | null; last_run_at: string | null; last_status: 'succeeded' | 'failed' | null; running: boolean;
+    /** A failed run that is waiting for another try. */
+    retry?: { attempt: number; of: number; at: string };
     /** What the machine says the job is set to, and what it lets the website change. Older runners send none. */
     settings?: {
       schedule: { cadence: string; time: string; timezone: string; period: string; weekday?: number; day?: number } | null;
       paused: boolean;
       check: 'daily' | 'weekly' | 'monthly';
+      /** What the job does after a failed scheduled run. Runners before 0.8.0 do not say, and try nothing again. */
+      retry?: { times: number; wait_minutes: number };
       vendor: 'anthropic' | 'openai';
       may: { schedule: boolean; recipients: 'message' | 'files' | false };
       web_rev: number;

@@ -25,10 +25,18 @@ export const dir = (...parts: string[]) => {
  * when the full one may carry a folder path or a database's own message, which can quote data.
  */
 export class Refused extends Error {
+  /** True when waiting cannot fix it: someone has to do something first. A scheduled run that fails this way is not tried again. */
+  final = false;
   constructor(message: string, public reported?: string) {
     super(message);
   }
 }
+
+/** Mark a refusal as one that waiting cannot fix. */
+export const needsAPerson = <T extends Refused>(refusal: T): T => {
+  refusal.final = true;
+  return refusal;
+};
 
 export const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 

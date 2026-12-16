@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, wri
 import path from 'node:path';
 import { unzipSync } from 'fflate';
 import { api } from './auth.js';
-import { Refused, SLUG, dir, exists, readJson, sha256, writeJson } from './store.js';
+import { Refused, SLUG, dir, exists, needsAPerson, readJson, sha256, writeJson } from './store.js';
 
 export interface SkillMeta {
   name: string;
@@ -29,7 +29,7 @@ export function localSkills(): SkillMeta[] {
 
 export function skillMeta(name: string): SkillMeta {
   const m = SLUG.test(name) ? readJson<SkillMeta>(metaFile(name)) : null;
-  if (!m) throw new Refused(`There is no skill named "${name}" on this computer. Either it is not published, or the account this computer is signed in with is not allowed to run it. An admin or maintainer sets who can run a skill in end2end.`, `There is no skill named "${name}" on the machine: not published, or its account is not allowed to run it.`);
+  if (!m) throw needsAPerson(new Refused(`There is no skill named "${name}" on this computer. Either it is not published, or the account this computer is signed in with is not allowed to run it. An admin or maintainer sets who can run a skill in end2end.`, `There is no skill named "${name}" on the machine: not published, or its account is not allowed to run it.`));
   return m;
 }
 
